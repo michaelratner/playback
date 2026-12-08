@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playback · Plex reports</title>
+<link id="playback-favicon" rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAflBMVEXfrP/Dr/++p//Aq/+qm/9URnhHO2mGdrg9MV1bTYK7p/4gFjcAAADGsv8cEzOwne/Crf8VDCqsqP8qH0R/f//ArP+6p/////+7qP+8qP8vJEu7p/+9qv+Zh81pWpN7bKkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACWf4jMAAAAIHRSTlMYZ2bNEv///////v8A/////f8F/wK0NwG2yf+ARP///xaDtCQAAAGGSURBVHjapdfZcsIwDAVQs3TBloztOhuB8v9/WRHKtA9xrOT6Fe4ZDXiRDP2ulInMrjnYyjo0O0OU0ytnXnmiaxOYQw14fKe5ToF/QJclzmyVi1mI3P0BUv0Y1PGJCOMUewKZjs2q+EQ0x0kQoOvSsDovwpC6bgIM9RvyIvTPdKJxU16EUcImURvsxhVaSgIMvBXgQQBqN+dFaMnkHgH6bFoLrdbsGcnz3vQY0JshIEAYTPEjJVwCzm9nhgDr3F1VRLGCi4/vmiKKwJd30d1tQADn4+eNEcC56L8rRVQAISpFVIGpCEYAIS4LRWgA+THLRaiApSKUgPP+NL+ttMCjiA+GAPkl5g7YCuBRxB0DfDxBwOxfoQf8/I5UA6WdoN1IxQOhAxaOpOowLV0KdUDuxhtynGPldq4A9at5GYj1x2EJmD89Kx4WOb/1t6n8tEXd61gAwnn++lhRgfJxtniDAbc4cJMFt3lwowm3unCzDbf78MCBjzz40AWPffjgiY+++PANjP8/K+yt3zgep5cAAAAASUVORK5CYII=">
+<link rel="stylesheet" href="/style.css">
+<link id="replay-styles" rel="stylesheet" href="/replay.css">
+<link id="wrapped-styles" rel="stylesheet" href="/wrapped.css">
+<script type="module" src="/app.js"></script>
+<style id="paper-size"></style>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+  <a class="brand" href="#/overview" aria-label="Playback home"><span class="logo">▶</span> Playback</a>
+  <nav aria-label="Workspace">
+    <a href="#/overview" data-view="overview" class="active"><span aria-hidden="true">◫</span> Plex Wrapped</a>
+    <a href="#/repeats" data-view="repeats"><span aria-hidden="true">↻</span> Repeat viewing</a>
+    <a href="#/shortplays" data-view="shortplays"><span aria-hidden="true">◷</span> Under 5% playback</a>
+    <a href="#/activity" data-view="activity"><span aria-hidden="true">▷</span> Viewing activity</a>
+    <a href="#/requests" data-view="requests"><span aria-hidden="true">▤</span> Requests & storage</a>
+    <a href="#/issues" data-view="issues"><span aria-hidden="true">△</span> Unmatched &amp; missing</a>
+    <a href="#/users" data-view="users"><span aria-hidden="true">◎</span> Users</a>
+    <a href="#/connections" data-view="connections"><span aria-hidden="true">⚙</span> Connections</a>
+  </nav>
+  <div class="sidebar-foot"><span class="signal"></span><span id="mode-label">Demo workspace</span></div>
+</aside>
+<main>
+<header class="topbar"><span>Plex admin workspace</span><div><button class="ghost" id="discard-import" type="button" hidden>Forget this import</button> <button class="ghost" id="quick-options">Quick options</button> <button class="ghost" data-view="connections">Sources <span aria-hidden="true">↗</span></button></div></header>
+<section id="workspace">
+  <div class="page-title"><div><h1 id="heading">Report overview</h1><p id="subheading">Review viewing history and request storage, then share the highlights.</p></div><button class="primary" id="wrapped">↗ &nbsp; Export Wrapped</button></div>
+  <form id="scope" class="scope">
+    <label id="storage-field" hidden>Requester · at least 20 GB<select id="storage-user"></select></label>
+    <label>Plex user<select id="plex" required></select></label>
+    <label id="seerr-field" hidden>Seerr requester<select id="seerr"></select></label>
+    <label>Report period<select id="preset"></select></label>
+    <label>From<input id="start" type="date" min="2024-12-14" required></label>
+    <label>Through<input id="end" type="date" min="2024-12-14" required></label>
+    <button class="secondary" type="submit">Update report</button>
+    <button type="button" class="ghost" id="history-refresh" hidden>Refresh viewing history</button>
+    <small id="history-time"></small>
+    <small id="range-floor-note"></small>
+  </form>
+  <p id="message" role="status" hidden></p>
+  <div id="overview-format" hidden></div>
+  <div id="load-state" role="status" hidden></div><div id="content"></div>
+</section>
+</main>
+</div>
+<div id="print"></div>
+<dialog id="options-dialog" aria-labelledby="options-heading">
+  <div class="dialog-head"><h2 id="options-heading">Quick options</h2><button class="ghost" id="options-close" aria-label="Close quick options">✕</button></div>
+  <form id="completion-options" class="scope">
+    <p>Count a view when included sessions reach this percentage of the title’s runtime.</p>
+    <label>Movie completion (%)<input id="movie-threshold" type="number" min="1" max="100" step="1" required></label>
+    <label>Episode completion (%)<input id="episode-threshold" type="number" min="1" max="100" step="1" required></label>
+    <fieldset><legend>Viewer comparisons</legend>
+      <label><input type="checkbox" data-compare="movie"> Movies completed</label><label><input type="checkbox" data-compare="episode"> Episodes completed</label><label><input type="checkbox" data-compare="seconds"> Viewing time</label>
+      <label><input type="checkbox" data-compare="sessions"> Playback sessions</label><label><input type="checkbox" data-compare="average"> Peer average</label>
+      <label><input type="checkbox" data-compare="leader"> Top viewer</label></fieldset>
+    <button class="ghost" type="button" id="edit-branding">Report branding</button>
+    <button class="primary">Apply</button>
+  </form>
+</dialog>
+<dialog id="branding-dialog" aria-labelledby="branding-heading">
+  <div class="dialog-head"><h2 id="branding-heading">Name your viewer reports</h2><button type="button" class="ghost" id="branding-close" aria-label="Close report branding">✕</button></div>
+  <form id="branding-form" class="scope">
+    <label>Server name<input id="brand-server" maxlength="80" required></label>
+    <label>Report name<select id="brand-style"></select></label>
+    <label id="brand-custom-field" hidden>Custom report name<input id="brand-custom" maxlength="100"></label>
+    <p id="brand-error" role="alert" hidden></p>
+    <button class="primary" type="submit">Save branding</button>
+  </form>
+</dialog>
+<dialog id="layout-dialog" aria-labelledby="layout-heading"><div class="dialog-head"><h2 id="layout-heading">Build your Wrapped report</h2><button class="ghost" id="layout-close" aria-label="Close report options">✕</button></div>
+<form id="report-layout"><div id="layout-format"></div><p>Choose sections for the PDF or viewer webpage and set their order. Leave an item limit blank to include everything.</p><div id="layout-rows"></div>
+<div class="dialog-actions"><button class="primary">Preview report</button></div></form></dialog>
+<dialog id="preview" aria-labelledby="preview-heading"><div class="dialog-head"><h2 id="preview-heading"></h2><button class="ghost" id="close-preview" aria-label="Close preview">✕</button></div><div id="preview-body"></div><div class="dialog-actions" id="preview-actions"></div></dialog>
+<dialog id="metric-dialog" aria-labelledby="metric-heading"><div class="dialog-head"><h2 id="metric-heading"></h2><button id="metric-close" class="ghost" aria-label="Close metric details">✕</button></div><div id="metric-body"></div></dialog>
+<aside id="notice-feed" aria-label="Recent visibility changes" aria-live="polite"></aside>
+</body>
+</html>
