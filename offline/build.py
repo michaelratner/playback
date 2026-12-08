@@ -28,10 +28,10 @@ demo = module_source("demo.js").replace("/* EMBED_SAMPLE_COVERS */ {}", json.dum
 app = "\n".join([
     (root / "offline/databases.js").read_text(), (root / "offline/artwork.js").read_text(),
     (root / "offline/saved-workspace.js").read_text(), (root / "offline/workspace.js").read_text(),
-    (root / "offline/viewer-setup.js").read_text(),
+    (root / "offline/viewer-setup.js").read_text(), (root / "offline/portable-workspace.js").read_text(),
     module_source("story-link.js", root / "offline"), module_source("hosted-recap.js", root / "offline"),
     demo, module_source("recap-video.js"), module_source("share-card.js"), module_source("replay-reel.js"),
-    module_source("history.js"), module_source("app.js")
+    module_source("history.js"), module_source("activity.js"), module_source("app.js")
 ])
 scripts = [reader, "(async()=>{\n" + app + "\n})()"]
 assert not any("</script" in s.lower() for s in scripts)
@@ -80,9 +80,10 @@ with ZipFile(root / "Playback-web.zip", "w") as archive:
 
 # Package only reviewed source files. Never walk the admin's project directory.
 files = ["LICENSE", "README.md", "app.py", ".gitignore", ".env.example",
-         "static/index.html", "static/style.css", "static/app.js", "static/history.js", "static/demo.js", "static/recap-video.js", "static/share-card.js", "static/replay-reel.js", "static/replay.css", "static/wrapped.css",
-         "offline/build.py", "offline/saved-workspace.js", "offline/workspace.js", "offline/viewer-setup.js", "offline/viewer-setup.css", "offline/databases.js", "offline/artwork.js", "offline/story-link.js", "offline/story-viewer.html", "offline/hosted-recap.js",
+         "static/index.html", "static/style.css", "static/app.js", "static/history.js", "static/activity.js", "static/demo.js", "static/recap-video.js", "static/share-card.js", "static/replay-reel.js", "static/replay.css", "static/wrapped.css",
+         "offline/build.py", "offline/saved-workspace.js", "offline/portable-workspace.js", "offline/workspace.js", "offline/viewer-setup.js", "offline/viewer-setup.css", "offline/databases.js", "offline/artwork.js", "offline/story-link.js", "offline/story-viewer.html", "offline/hosted-recap.js",
          "vendor/sql.js/LICENSE", "vendor/sql.js/AUTHORS", "vendor/sql.js/sql-asm-memory-growth.js"]
+files += ["tests/portable-workspace.cjs"]
 files += ["offline/sample-covers/" + name + ".webp" for name in cover_names]
 with ZipFile(root / "Playback-source.zip", "w") as archive:
     for file in files:

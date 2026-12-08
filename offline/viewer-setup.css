@@ -36,3 +36,10 @@
   .viewer-setup-actions { flex-wrap:wrap; }
   .viewer-setup-actions p { width:100%; }
 }
+
+#workspace-restore { max-width:34rem; }
+#workspace-restore .viewer-setup-body { display:grid; gap:1rem; }
+#workspace-restore input[type=file] { display:block; width:100%; margin-block-start:.5rem; }
+#workspace-restore [data-error] { color:var(--red); }
+#workspace-restore [data-error]:empty { display:none; }
+#workspace-restore .viewer-setup-actions { justify-content:flex-end; }

@@ -11,10 +11,10 @@ function recentViewerActivity(plays,now) {
   return {start,totals};
 }
 
-function viewerSetupRows(tautulli,totals) {
-  const previous=workspacePrefs.profiles;
-  const aliases={...previous}, hiddenKeys=new Set(workspacePrefs.visibility);
-  const recapExclusions=new Set(workspacePrefs["recap-exclusions"]), globalExclusions=new Set(workspacePrefs["global-exclusions"]);
+function viewerSetupRows(tautulli,totals,prefs=workspacePrefs) {
+  const previous=prefs.profiles;
+  const aliases={...previous}, hiddenKeys=new Set(prefs.visibility);
+  const recapExclusions=new Set(prefs["recap-exclusions"]), globalExclusions=new Set(prefs["global-exclusions"]);
   const roster=tautulli.people.map(user=>({...user,key:"plex:"+user.id}));
   const names=new Map(roster.map(user=>[user.key,user.name]));
   const rows=roster.map(user=>{
@@ -42,9 +42,9 @@ function viewerSetupDuration(seconds) {
   return Math.floor(minutes/60)+"h "+(minutes%60)+"m";
 }
 
-function chooseRecapViewers(tautulli) {
+function chooseRecapViewers(tautulli,prefs=workspacePrefs) {
   const now=new Date(), {start,totals}=recentViewerActivity(tautulli.plays,now);
-  const rows=viewerSetupRows(tautulli,totals);
+  const rows=viewerSetupRows(tautulli,totals,prefs);
   const dialog=document.createElement("dialog");
   dialog.id="viewer-setup";
   dialog.setAttribute("aria-labelledby","viewer-setup-title");
@@ -61,7 +61,7 @@ function chooseRecapViewers(tautulli) {
         <label><input id="viewer-artwork" type="checkbox" aria-describedby="viewer-artwork-help" ${playbackArtwork.enabled?"checked":""}> Include online artwork</label>
         <p id="viewer-artwork-help">To find posters, your browser shares title searches or public media IDs and your IP address with artwork providers. Your database and viewer names stay on this device.</p>
         <label><input id="viewer-remember" type="checkbox" aria-describedby="viewer-remember-help" ${rememberWorkspace?"checked":""}> Remember this import on this device</label>
-        <p id="viewer-remember-help">Saves recap records and viewer choices in this browser so you can reopen Playback later. Anyone using this browser profile can reopen them. You can remove the saved import in Connections.</p>
+        <p id="viewer-remember-help">Saves recap records and viewer choices in this browser so you can reopen Playback later. Anyone using this browser profile can reopen them. You can remove the saved import in Sources.</p>
       </div>
       <fieldset class="viewer-presets"><legend>Exclude from recaps and global stats</legend>
         <button class="secondary" type="button" data-preset="low" ${lowRows.length?"":"disabled"}>Under 6 hours (${lowRows.length})</button>

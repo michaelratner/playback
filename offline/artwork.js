@@ -289,8 +289,9 @@ globalThis.playbackArtwork = (() => {
     }
     return choices;
   }
-  function restoreChoices(choices) {
-    if (!Array.isArray(choices)) return;
+  function cleanChoices(choices) {
+    const safe=[];
+    if (!Array.isArray(choices)) return safe;
     for (const row of choices) {
       if (typeof row?.title!=="string" || !row.title || row.title.length>180 || /[@|\u0000-\u001f]|:\/\//.test(row.title) || !Array.isArray(row.options)) continue;
       const item={type:"episode",title:row.title,year:/^\d{4}$/.test(row.year)?String(row.year):"",
@@ -298,8 +299,14 @@ globalThis.playbackArtwork = (() => {
       const options=row.options.slice(0,10).map(storedShow).filter(Boolean);
       const selected=options.find(show=>show.id===row.selected);
       if (!selected) continue;
-      const key=keyFor(item);
-      editions.set(key,selected);
+      safe.push({title:item.title,year:item.year,id:item.id,selected:selected.id,options});
+    }
+    return safe;
+  }
+  function restoreChoices(choices) {
+    for (const {title,year,id,selected,options} of cleanChoices(choices)) {
+      const item={type:"episode",title,year,id},key=keyFor(item);
+      editions.set(key,options.find(show=>show.id===selected));
       ambiguous.set(key,{item,options});
       cache.delete(key);
     }
@@ -390,5 +397,5 @@ globalThis.playbackArtwork = (() => {
     mount.replaceChildren(details);
   }
   document.addEventListener("artwork-progress",renderChoices);
-  return {get enabled(){return enabled;},publicGuid,readCover,setSources,lookup,summary,setEnabled,renderChoices,getChoices,restoreChoices};
+  return {get enabled(){return enabled;},publicGuid,readCover,setSources,lookup,summary,setEnabled,renderChoices,getChoices,restoreChoices,cleanChoices,storedImage};
 })();

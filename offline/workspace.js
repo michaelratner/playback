@@ -75,13 +75,14 @@ function saveWorkspace(wantRemember=rememberWorkspace) {
   rememberWorkspace=wantRemember;
   const sources={...backups}, imported=importedAt;
   const preferences=wantRemember ? JSON.parse(JSON.stringify({
-    prefs:workspacePrefs,review:offlineReview,artwork:playbackArtwork.enabled,choices:playbackArtwork.getChoices()
+    prefs:workspacePrefs,review:offlineReview,artwork:playbackArtwork.enabled,choices:playbackArtwork.getChoices(),
+    playbackReview:exportPlaybackReview(),pendingViewers:pendingViewerSettings
   })) : null;
   const operation=cacheWrites.then(async()=>{
     if (!wantRemember) {
       if (savedAt || recoverableCache) await savedWorkspaceStore.write(null);
       savedAt="";savedSizes={};savedSources={};recoverableCache=false;
-    } else if (Object.keys(sources).length) {
+    } else if (Object.keys(sources).length || pendingViewerSettings.length || savedAt) {
       const changed={},sizes={...savedSizes};
       for (const [id,data] of Object.entries(sources)) {
         if (savedSources[id]===data) continue;
@@ -89,7 +90,7 @@ function saveWorkspace(wantRemember=rememberWorkspace) {
         sizes[id]=estimateReportBytes(data);
       }
       const time=new Date().toISOString();
-      await savedWorkspaceStore.write({...preferences,services:Object.keys(sources),sizes,importedAt:imported,savedAt:time},changed);
+      await savedWorkspaceStore.write({...preferences,services:Object.keys(sources),sizes,importedAt:imported,savedAt:time,settingsOnly:!Object.keys(sources).length},changed);
       savedAt=time;savedSources=sources;savedSizes=sizes;recoverableCache=true;
     }
     storageError="";
@@ -103,6 +104,7 @@ function saveWorkspace(wantRemember=rememberWorkspace) {
   return cacheWrites.then(()=>{updateStorageMessage();return !storageError;});
 }
 function installBackups(sources,time,requests,episodes) {
+  for (const id of Object.keys(backups)) if (!Object.hasOwn(sources,id)) delete backups[id];
   Object.assign(backups,sources);
   importedAt=time;
   importedRequests=requests;
@@ -120,10 +122,14 @@ async function restoreSavedWorkspace() {
     const {head,sources}=stored;
     if (head.services.some(id=>!Object.hasOwn(backupNames,id) || !sources[id])) throw Error("Incomplete saved import");
     const requests=offlineRequests(sources), episodes=offlineRegularEpisodes(sources.sonarr);
+    const savedReview=validatePlaybackReview(head.playbackReview || []);
+    pendingViewerSettings=(head.pendingViewers || []).map(cleanViewerSetting);
+    importPlaybackReview(savedReview);
     Object.assign(workspacePrefs,head.prefs);
     Object.assign(offlineReview,head.review);
     playbackArtwork.setEnabled(head.artwork!==false);
-    installBackups(sources,head.importedAt,requests,episodes);
+    if (head.services.length) installBackups(sources,head.importedAt,requests,episodes);
+    else $("discard-import").hidden=false;
     playbackArtwork.restoreChoices(head.choices || []);
     rememberWorkspace=true;savedAt=head.savedAt;savedSizes=head.sizes || {};savedSources=sources;
     for (const [id,bytes] of Object.entries(savedSizes)) {
@@ -191,7 +197,7 @@ function readinessPanel() {
   queueMicrotask(()=>globalThis.playbackArtwork?.renderChoices());
   const controls=view==="connections" && ready ? `<div class="recap-choices"><label>Viewer<select id="backup-viewer">${options.map(o=>`<option value="${escape(o.value)}" ${o.value===selected?"selected":""}>${escape(o.textContent)}</option>`).join("")}</select></label>
     <button class="primary" id="generate-recap" type="button" ${busy?"disabled":""}>Generate recap</button></div>` :
-    view==="overview" ? '<a href="#/connections">Add a data source</a>' : "";
+    view==="overview" ? '<a href="#/sources">Add a data source</a>' : "";
   return `<section class="panel backup-readiness" id="backup-readiness" aria-labelledby="recap-ready-heading">
     <div class="panel-head"><div><h2 id="recap-ready-heading">${view==="overview" ? "Recap coverage" : ready ? "Your viewing recap is ready" : "No viewing activity in this backup"}</h2>
     <p>${countLabel(sessions,"playback session")} · ${countLabel(viewers,"active viewer")}${last ? " · Latest stream "+escape(day(dateKey(new Date(last*1000)))) : ""}</p></div>${controls}</div>
@@ -267,11 +273,11 @@ function folderPanel() {
     <div class="connection-list">${backupRow("tautulli")}
       ${backups.tautulli ? `<p>${countLabel(backups.tautulli.people.length,"viewer")} · ${countLabel(backups.tautulli.plays.length,"playback session")} imported</p>
       ${tautulliSizeNote(backups.tautulli)}
-      <div><button class="secondary" type="button" data-edit-viewer-setup>Choose recap viewers</button></div>` : ""}
+      <div class="setup-links"><a class="primary" href="#/recaps">Open Recaps</a><button class="secondary" type="button" data-edit-viewer-setup>Choose recap viewers</button></div>` : ""}
     </div>
     <div class="connection-actions"><a href="#/sample" target="_blank" rel="noopener" aria-describedby="sample-entry-help" class="sample-recap-link">Open sample recap</a>
       <small id="sample-entry-help">Explore a fictional viewer’s recap in a new tab.</small></div>
-    <details class="optional-backups"><summary>Add Seerr, Radarr or Sonarr</summary><div class="panel-head"><p>Seerr adds requests. Radarr and Sonarr add storage and library details. For multiple server instances, enter the matching Seerr server ID before importing its database.</p></div>
+    <details class="optional-backups" ${location.hash==="#/sources/optional"?"open":""}><summary>Add Seerr, Radarr or Sonarr</summary><div class="panel-head"><p>Seerr identifies who requested each title and when. Radarr supplies movie sizes. Sonarr supplies TV storage and an aired episode list for series completion. For multiple server instances, enter the matching Seerr server ID before importing its database.</p></div>
     <div class="connection-list">${["seerr","radarr","sonarr"].map(backupRow).join("")}</div></details></section>`;
 }
 
@@ -307,19 +313,22 @@ document.addEventListener("change",async event=>{
     const regularEpisodes=offlineRegularEpisodes(next.sonarr);
     let settings;
     if (discarding) return;
+    const template=pendingViewerSettings.length ? matchViewerSettings(pendingViewerSettings,next) : null;
     if (service==="tautulli" && data.people.length) {
-      settings=await chooseRecapViewers(data);
+      settings=await chooseRecapViewers(data,template?.prefs);
       if (!settings) { tell("Import canceled."); return; }
-      saveViewerSetup(settings);
     }
+    if (template) applyViewerTemplate(template);
+    if (settings) saveViewerSetup(settings);
     dataset=null; ranking=null; audit=null;
     if (settings) playbackArtwork.setEnabled(settings.artwork);
     installBackups(next,new Date().toISOString(),requests,regularEpisodes);
-    for (const set of [excluded.plays,excluded.requests,shortExclusions,restored,marked]) set.clear();
+    for (const set of [excluded.plays,excluded.requests,shortExclusions,marked]) set.clear();
     if (settings?.remember && !rememberWorkspace) requestRetention();
     const remember=settings?.remember ?? rememberWorkspace;
     const ok=await saveWorkspace(remember);
-    await live();
+    if (service==="tautulli" && location.hash!=="#/sources/optional") await openImportedRecaps();
+    else await live();
     tell(ok ? "Imported "+name+(remember ? " and saved it on this device." : " into this tab.") : storageError);
   } catch(error) { tell(error.message); }
   finally { importing=false; $("content").inert=false; input.value=""; }
@@ -329,8 +338,9 @@ document.getElementById("discard-import").addEventListener("click",async()=>{
   if (discarding) return;
   discarding=true;
   if (!await saveWorkspace(false)) {discarding=false;tell(storageError);return;}
+  importPlaybackReview([]);
   // Reload only after deletion commits, then release all in-memory records.
-  history.replaceState(null,"","#/connections");
+  history.replaceState(null,"","#/setup");
   location.reload();
 });
 
@@ -339,7 +349,7 @@ function localReport(plex,seerr) {
   const parent=k=>profiles[k]?.parent || k;
   const allow=k=>![k,parent(k)].some(id=>hidden.has(id) || (all && globalExclusions.has(id)));
   const plays=(backups.tautulli?.plays || []).filter(r=>allow(r.owner) && (all || parent(r.owner)===parent("plex:"+plex)))
-    .map(r=>({...r,owner:all ? parent(r.owner) : undefined}));
+    .map(r=>({...r,sourceOwner:r.owner,owner:all ? parent(r.owner) : undefined}));
   const owners=new Map(users.seerr.map(u=>[String(u.id),requesterKey(u)]));
   const viewers=backups.tautulli && all ? new Set(users.plex.map(u=>"plex:"+u.id)) : null;
   const requests=reviewedImports().filter(r=>{
@@ -429,6 +439,8 @@ function localData(path,options={}) {
   }
   if(["storage-refresh","storage-totals"].includes(endpoint)) return {updated:importedAt,totals:Object.fromEntries(users.seerr.map(u=>[u.id,uniqueBytes(reviewedImports().filter(r=>r.review!=="unfulfilled" && r.requester===String(u.id)))]))};
   if(endpoint==="storage-issues") return {updated:importedAt,rows:reviewedImports().filter(r=>r.review || storageFinding(r)).map(r=>({...r,bytes:size(r),zeroFiles:r.files?.filter(f=>!f.bytes).length || 0}))};
-  throw Error("Choose a new backup in Connections to refresh imported data.");
+  throw Error("Choose a new backup in Sources to refresh imported data.");
 }
-globalThis.playbackOffline={panel:folderPanel,readiness:readinessPanel,get:localData,restore:restoreSavedWorkspace};
+globalThis.playbackOffline={panel:folderPanel,readiness:readinessPanel,get:localData,restore:restoreSavedWorkspace,backupPanel:workspaceBackupPanel,openRestore:openWorkspaceRestore};
+globalThis.playbackOffline.hasSources=()=>Object.keys(backups).length>0;
+globalThis.playbackOffline.hasSource=service=>Object.hasOwn(backups,service);

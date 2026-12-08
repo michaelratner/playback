@@ -43,7 +43,7 @@ const savedWorkspaceStore=(()=>{
       tx.onabort=()=>reject(tx.error || Error("Reading the saved import failed."));
       tx.oncomplete=()=>{
         revision=head.result?.revision || 0;
-        resolve(head.result?.services?.length ? {head:head.result,sources} : null);
+        resolve(head.result?.services?.length || head.result?.settingsOnly ? {head:head.result,sources} : null);
       };
     });
   }
@@ -64,6 +64,7 @@ const savedWorkspaceStore=(()=>{
         }
         try {
           if (!metadata) store.clear();
+          else for (const id of head.result?.services || []) if (!metadata.services.includes(id)) store.delete(id);
           for (const [id,data] of Object.entries(sources)) store.put(data,id);
           store.put({...metadata,revision:revision+1},"head");
         } catch(error) { failure=error;tx.abort(); }
