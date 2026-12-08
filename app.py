@@ -1122,7 +1122,7 @@ def storage_snapshot(refresh=False, *, cached_only=False):
         episode_catalogs = {}
         rows = request_inventory(episode_catalogs=episode_catalogs, refresh_catalog=refresh)
         if any(row["note"].endswith("read failed") for row in rows):
-            raise ValueError("A storage service could not be read. Check Connections and retry.")
+            raise ValueError("A storage service could not be read. Check Sources and retry.")
         saved = {"version": 5, "sources": sources, "episodeCatalogs": episode_catalogs, "updated": datetime.now(timezone.utc).isoformat(),
                  "totals": storage_totals(rows), "rows": rows}
         with tempfile.NamedTemporaryFile(dir=SNAPSHOT.parent, mode="w", delete=False) as tmp:
@@ -1249,9 +1249,10 @@ def group_history(uid, refresh=False):
     root = primary("plex:"+uid, data)
     hidden = set(hidden_users())
     members = [root] + [k for k,v in data.items() if v.get("parent") == root]
-    snapshots = [saved_history(k.split(":")[1], refresh=refresh) for k in members if k not in hidden]
-    return {"plays": sorted((r for s in snapshots for r in s["plays"]),key=lambda r:r["at"],reverse=True),
-            "updated":min((s["updated"] for s in snapshots), default=None)}
+    snapshots = [(k, saved_history(k.split(":")[1], refresh=refresh)) for k in members if k not in hidden]
+    rows = (dict(row, sourceOwner=key) for key, snapshot in snapshots for row in snapshot["plays"])
+    return {"plays": sorted(rows, key=lambda row: row["at"], reverse=True),
+            "updated": min((snapshot["updated"] for _, snapshot in snapshots), default=None)}
 
 
 def admin_viewing_history():
@@ -1290,7 +1291,7 @@ def all_users_report(refresh=False):
     with ThreadPoolExecutor(max_workers=3) as pool:
         for user, snapshot in zip(members, pool.map(read_member, members)):
             owner = primary("plex:"+str(user["id"]), data)
-            plays.extend(dict(row, owner=owner) for row in snapshot["plays"])
+            plays.extend(dict(row, owner=owner, sourceOwner="plex:"+str(user["id"])) for row in snapshot["plays"])
             timestamps.append(snapshot["updated"])
 
     owners = {}
@@ -1339,7 +1340,7 @@ def period_comparison(params, excluded=()):
     fields = ("id","title","type","group","year","rating","parentRating","season","episode","at","stopped","runtime","seconds","device","streamKbps","endPercent","offsetSeconds")
     def period_rows(uid):
         root = primary("plex:"+uid,data)
-        return [dict(((field,r.get(field)) for field in fields), owner=root)
+        return [dict(((field,r.get(field)) for field in fields), owner=root, sourceOwner="plex:"+uid)
                 for r in saved_history(uid)["plays"] if lo <= int(r["at"] or 0) < hi
                 and (root != selected or str(r["id"]) not in excluded)]
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -1589,7 +1590,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         assets = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
                   "/app.js": ("app.js", "text/javascript"), "/demo.js": ("demo.js", "text/javascript"),
-                  "/history.js": ("history.js", "text/javascript"),
+                  "/history.js": ("history.js", "text/javascript"), "/activity.js": ("activity.js", "text/javascript"),
                   "/recap-video.js": ("recap-video.js", "text/javascript"),
                   "/share-card.js": ("share-card.js", "text/javascript"),
                   "/replay-reel.js": ("replay-reel.js", "text/javascript"), "/replay.css": ("replay.css", "text/css"),
