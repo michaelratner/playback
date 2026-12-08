@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'STORY_SCRIPT_HASH'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playback · Shared story</title>
+<!-- PLAYBACK_TAB_ICON -->
+<style>
+/* STORY_STYLES */
+* {box-sizing:border-box}
+body {margin:0;min-height:100vh;min-height:100dvh;display:grid;place-content:center;background:#121018;color:#faf7f6;font:1rem/1.45 system-ui,sans-serif}
+main {position:relative;isolation:isolate;overflow:hidden;width:min(32rem,calc(100vw - 2rem));padding:clamp(1.8rem,6vw,3.1rem);border-radius:1.4rem;border:1px solid #4e455b;background:radial-gradient(ellipse at 100% 0%,#49335e 0%,#211a29 63%);box-shadow:0 .7rem 6rem #0005}
+main p {margin:0;color:#e0d8e6}
+main h1 {margin:.3em 0;font-size:clamp(2.1rem,7vw,4rem);line-height:1;letter-spacing:-.05em;overflow-wrap:anywhere}
+#play {margin-top:1.5rem;border:0;border-radius:3rem;padding:.9rem 1.6rem;background:#daff7c;color:#212214;font:720 1rem/1.2 system-ui,sans-serif;cursor:pointer}
+#play:focus-visible {outline:3px solid #fff;outline-offset:3px}
+[hidden] {display:none!important}
+</style>
+</head>
+<body>
+<main>
+<p id="brand">Playback</p>
+<h1 id="heading">Shared story</h1>
+<p id="status" role="status">Open the complete link from the person who shared the story.</p>
+<button id="play" type="button" hidden>Play story</button>
+<noscript><p>Enable JavaScript to read the encrypted story on this device.</p></noscript>
+</main>
+<script>
+/* STORY_SCRIPTS */
+registerShareCard();
+const play = document.getElementById("play");
+const heading = document.getElementById("heading");
+const brand = document.getElementById("brand");
+const statusText = document.getElementById("status");
+let version = 0;
+async function loadSharedStory() {
+  const current = ++version;
+  document.querySelector("dialog.replay-player[open]")?.close();
+  play.hidden = true;
+  delete play.dataset.replayReel;
+  brand.textContent = "Playback";
+  heading.textContent = "Shared story";
+  if (!location.hash) {
+    statusText.textContent = "Open the complete link from the person who shared the story.";
+    return;
+  }
+  statusText.textContent = "Opening story…";
+  try {
+    const {slides,format} = await readStoryLink(location.hash);
+    if (current !== version) return;
+    const card = slides.find(slide=>slide[3]?.kind==="share")?.[3].card;
+    const intro = slides.find(slide=>slide[3]?.kind==="intro");
+    brand.textContent = card?.brand || intro?.[0] || "Playback";
+    heading.textContent = card?.user || intro?.[1] || "Viewing recap";
+    statusText.textContent = card?.period || intro?.[2] || "";
+    play.dataset.replayReel = JSON.stringify(slides);
+    play.dataset.reelFormat = format;
+    play.hidden = false;
+    showReplayReel(play);
+  } catch (error) {
+    if (current === version) statusText.textContent = error.message;
+  }
+}
+play.addEventListener("click",()=>showReplayReel(play));
+window.addEventListener("hashchange",loadSharedStory);
+loadSharedStory();
+</script>
+</body>
+</html>
