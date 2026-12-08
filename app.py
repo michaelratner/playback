@@ -278,12 +278,12 @@ def map_requesters(roster, overrides):
 def people():
     with ThreadPoolExecutor(max_workers=2) as pool:
         plex = pool.submit(tautulli, "get_users")
-        seerr = pool.submit(lambda: list(seerr_pages("user")))
+        seerr = pool.submit(lambda: list(seerr_pages("user"))) if all(settings("seerr")) else None
         roster = {
             "plex": [{"id": u["user_id"], "name": u.get("friendly_name") or u["username"],
                       "username": u.get("username")} for u in plex.result()],
             "seerr": [{"id": u["id"], "name": u.get("displayName") or u.get("plexUsername") or f"User {u['id']}",
-                       "plexId": u.get("plexId"), "username": u.get("plexUsername")} for u in seerr.result()],
+                       "plexId": u.get("plexId"), "username": u.get("plexUsername")} for u in (seerr.result() if seerr else [])],
         }
 
     map_requesters(roster, review_settings().get("mappings", {}))
@@ -1254,6 +1254,26 @@ def group_history(uid, refresh=False):
             "updated":min((s["updated"] for s in snapshots), default=None)}
 
 
+def admin_viewing_history():
+    hidden = set(hidden_users())
+    links = profiles()
+    members = []
+    for user in tautulli("get_users"):
+        uid = str(user["user_id"])
+        key = "plex:" + uid
+        if key not in hidden and primary(key, links) not in hidden:
+            members.append(uid)
+    fields = ("id", "type", "title", "group", "year", "season", "episode", "rating", "parentRating",
+              "at", "stopped", "seconds", "runtime", "endPercent", "offsetSeconds", "device")
+
+    def sessions(uid):
+        return [dict({field: row[field] for field in fields if field in row}, owner="plex:" + uid)
+                for row in saved_history(uid)["plays"]]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return {"plays": [row for batch in pool.map(sessions, members) for row in batch]}
+
+
 def all_users_report(refresh=False):
     roster = people()
     data = roster["profiles"]
@@ -1280,9 +1300,9 @@ def all_users_report(refresh=False):
             key = "plex:"+str(user["plexId"])
         if eligible(key):
             owners[str(user["id"])] = primary(key, data)
-    requests = [dict(r, owner=owners[r["requester"]]) for r in reviewed_storage()["rows"] if r["requester"] in owners]
+    requests = [dict(r, owner=owners[r["requester"]]) for r in reviewed_storage()["rows"] if r["requester"] in owners] if owners else []
     return {"plays": sorted(plays, key=lambda r:r["at"], reverse=True), "requests": requests,
-            "historyUpdated": min(timestamps, default=None)}
+            "requestsAvailable": all(settings("seerr")), "historyUpdated": min(timestamps, default=None)}
 
 
 def comparison_request_rows():
@@ -1569,6 +1589,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         assets = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
                   "/app.js": ("app.js", "text/javascript"), "/demo.js": ("demo.js", "text/javascript"),
+                  "/history.js": ("history.js", "text/javascript"),
                   "/recap-video.js": ("recap-video.js", "text/javascript"),
                   "/share-card.js": ("share-card.js", "text/javascript"),
                   "/replay-reel.js": ("replay-reel.js", "text/javascript"), "/replay.css": ("replay.css", "text/css"),
@@ -1642,6 +1663,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"totals": saved["totals"], "updated": saved["updated"]})
             elif path.path == "/api/users":
                 self.send_json(people())
+            elif path.path == "/api/viewing-history":
+                self.send_json(admin_viewing_history())
             elif path.path == "/api/report":
                 params = parse_qs(path.query)
                 plex, seerr, start, end = (params.get(key, [""])[0] for key in ("plex", "seerr", "start", "end"))
@@ -1655,7 +1678,7 @@ class Handler(BaseHTTPRequestHandler):
                     plays = pool.submit(group_history, plex) if plex else None
                     requests = pool.submit(saved_requests, seerr) if seerr else None
                     snapshot = plays.result() if plays else {"plays": [], "updated": None}
-                    self.send_json(attach_report_catalogs({"plays": snapshot["plays"], "historyUpdated": snapshot["updated"],
+                    self.send_json(attach_report_catalogs({"plays": snapshot["plays"], "historyUpdated": snapshot["updated"], "requestsAvailable": bool(seerr),
                                                            "requests": requests.result() if requests else []}))
             else:
                 self.send_json({"error": "Page not found."}, 404)
