@@ -1,0 +1,23 @@
+__pycache__/
+.DS_Store
+
+# Local credentials, service data, viewing history and SQLite backups.
+.env
+.env.*
+!.env.example
+/.playback*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Release downloads and local hosting output.
+/Playback-offline.html
+/Playback-story.html
+/Playback-source.zip
+/Playback-web.zip
+/playback-web/dist/
+.openai/
+.sites-checkout/
