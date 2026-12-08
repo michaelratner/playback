@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'STORY_SCRIPT_HASH'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'STORY_SCRIPT_HASH'; style-src 'unsafe-inline'; manifest-src data:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Playback recap">
 <title>Playback · Shared story</title>
 <!-- PLAYBACK_TAB_ICON -->
 <style>
@@ -15,6 +16,20 @@ body {margin:0;min-height:100vh;min-height:100dvh;display:grid;place-content:cen
 main {position:relative;isolation:isolate;overflow:hidden;width:min(32rem,calc(100vw - 2rem));padding:clamp(1.8rem,6vw,3.1rem);border-radius:1.4rem;border:1px solid #4e455b;background:radial-gradient(ellipse at 100% 0%,#49335e 0%,#211a29 63%);box-shadow:0 .7rem 6rem #0005}
 main p {margin:0;color:#e0d8e6}
 main h1 {margin:.3em 0;font-size:clamp(2.1rem,7vw,4rem);line-height:1;letter-spacing:-.05em;overflow-wrap:anywhere}
+#recap-install button,#recap-install input {margin:.65rem .35rem 0 0;border:1px solid #796c89;border-radius:3rem;background:#322c3e;color:white;padding:.8rem 1.3rem;font:inherit}
+#recap-install button {cursor:pointer}
+#recap-install p {margin-top:.65rem}
+#story-print {display:none}
+@media print {
+  @page {margin:.65in}
+  body {display:block;background:white;color:#211c2b;font:11pt/1.4 system-ui,sans-serif}
+  main,dialog.replay-player {display:none!important}
+  #story-print {display:block}
+  #story-print h1 {font-size:26pt;margin:0;line-height:1.1}
+  #story-print h2 {font-size:15pt;margin:0}
+  #story-print p,#story-print ol {margin:.25rem 0}
+  #story-print section {break-inside:avoid;border-top:1px solid #cecbd1;padding:.7rem 0}
+}
 #play {margin-top:1.5rem;border:0;border-radius:3rem;padding:.9rem 1.6rem;background:#daff7c;color:#212214;font:720 1rem/1.2 system-ui,sans-serif;cursor:pointer}
 #play:focus-visible {outline:3px solid #fff;outline-offset:3px}
 [hidden] {display:none!important}
@@ -25,9 +40,11 @@ main h1 {margin:.3em 0;font-size:clamp(2.1rem,7vw,4rem);line-height:1;letter-spa
 <p id="brand">Playback</p>
 <h1 id="heading">Shared story</h1>
 <p id="status" role="status">Open the complete link from the person who shared the story.</p>
-<button id="play" type="button" hidden>Play story</button>
+<button id="play" type="button" data-reel-pdf hidden>Watch now</button>
+<div id="recap-install"></div>
 <noscript><p>Enable JavaScript to read the encrypted story on this device.</p></noscript>
 </main>
+<article id="story-print" aria-label="Printable recap"></article>
 <script>
 /* STORY_SCRIPTS */
 registerShareCard();
@@ -35,21 +52,73 @@ const play = document.getElementById("play");
 const heading = document.getElementById("heading");
 const brand = document.getElementById("brand");
 const statusText = document.getElementById("status");
+const install = recapHomeScreen();
+const printable = document.getElementById("story-print");
 let version = 0;
+function preparePrint(slides) {
+  function append(parent, tag, value) {
+    if (!value) return;
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+  }
+  append(printable,"h1",heading.textContent);
+  append(printable,"p",[brand.textContent,statusText.textContent].filter(Boolean).join(" · "));
+  for (const [label,value,detail,meta] of slides) {
+    if (meta?.kind === "intro") continue;
+    const section = document.createElement("section");
+    append(section,"h2",label);
+    append(section,"strong",value);
+    append(section,"p",detail);
+    if (meta?.titles) {
+      const list = document.createElement("ol");
+      for (const [name,time] of meta.titles) append(list,"li",[name,time].filter(Boolean).join(" · "));
+      section.append(list);
+    }
+    if (meta?.card) {
+      append(section,"p",meta.card.watchTime && "Watch time · " + meta.card.watchTime);
+      for (const [name,items] of [["Top shows",meta.card.shows],["Top movies",meta.card.movies]]) {
+        if (!items.length) continue;
+        append(section,"p",name);
+        const list = document.createElement("ol");
+        for (const item of items) append(list,"li",item.title);
+        section.append(list);
+      }
+    }
+    printable.append(section);
+  }
+}
+play.addEventListener("recap-reel-action", event => {
+  if (event.detail !== "print") return;
+  const original = location.href;
+  if (location.hash) history.replaceState({playbackStoryFragment:location.hash},"",original.split("#")[0]);
+  const saved = version;
+  window.addEventListener("afterprint",() => {
+    if (saved === version) {
+      history.replaceState(history.state,"",original);
+      play.focus();
+    }
+  },{once:true});
+  window.print();
+});
 async function loadSharedStory() {
   const current = ++version;
   document.querySelector("dialog.replay-player[open]")?.close();
+  install.reset();
+  printable.replaceChildren();
   play.hidden = true;
   delete play.dataset.replayReel;
   brand.textContent = "Playback";
   heading.textContent = "Shared story";
-  if (!location.hash) {
+  const fragment = location.hash || install.savedFragment() || history.state?.playbackStoryFragment;
+  if (!fragment) {
     statusText.textContent = "Open the complete link from the person who shared the story.";
+    install.recover();
     return;
   }
   statusText.textContent = "Opening story…";
   try {
-    const {slides,format} = await readStoryLink(location.hash);
+    const {slides,format} = await readStoryLink(fragment);
     if (current !== version) return;
     const card = slides.find(slide=>slide[3]?.kind==="share")?.[3].card;
     const intro = slides.find(slide=>slide[3]?.kind==="intro");
@@ -58,8 +127,10 @@ async function loadSharedStory() {
     statusText.textContent = card?.period || intro?.[2] || "";
     play.dataset.replayReel = JSON.stringify(slides);
     play.dataset.reelFormat = format;
+    preparePrint(slides);
     play.hidden = false;
-    showReplayReel(play);
+    const offered = await install.offer(fragment).catch(() => false);
+    if (!offered && current === version) showReplayReel(play);
   } catch (error) {
     if (current === version) statusText.textContent = error.message;
   }

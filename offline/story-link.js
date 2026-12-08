@@ -5,6 +5,141 @@ export function playbackTabIcon() {
   return '<link id="playback-favicon" rel="icon" type="image/png" href="' + href + '">';
 }
 
+// Home Screen entries identify a locally saved link. Manifests contain no private fragments.
+export function recapHomeScreen() {
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)").matches;
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const mobile = ios || /Android/i.test(navigator.userAgent);
+  const slot = document.getElementById("recap-install");
+  const enabled = slot && mobile && !standalone && window.top === window && isSecureContext && /^https?:$/.test(location.protocol);
+  let nativePrompt, manifest, generation = 0;
+  if (enabled) window.addEventListener("beforeinstallprompt", event => {
+    event.preventDefault();
+    nativePrompt = event;
+  });
+  function reset() {
+    generation++;
+    nativePrompt = null;
+    manifest?.remove();
+    manifest = null;
+    slot?.replaceChildren();
+  }
+  function appId() {
+    return new URL(location.href).searchParams.get("playback-app") || "";
+  }
+  function storedKey(id) {
+    return "playback-installed:" + location.pathname + ":" + id;
+  }
+  function savedFragment() {
+    const id = appId();
+    if (/^[a-f0-9]{32}$/.test(id)) {
+      try { return localStorage.getItem(storedKey(id)) || ""; } catch {}
+    }
+    return "";
+  }
+  async function identity(fragment) {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fragment));
+    return Array.from(new Uint8Array(hash, 0, 16), b => b.toString(16).padStart(2,"0")).join("");
+  }
+  // Some Home Screen implementations omit fragments and isolate browser storage.
+  // On those devices the owner can restore only the exact link this icon was created for.
+  function recover() {
+    const id = appId();
+    if (!slot || !/^[a-f0-9]{32}$/.test(id)) return;
+    const input = document.createElement("input"), open = document.createElement("button");
+    input.type = "password";
+    input.placeholder = "Paste your original recap link";
+    input.setAttribute("aria-label",input.placeholder);
+    input.autocomplete = "off";
+    open.type = "button";
+    open.textContent = "Open my recap";
+    open.onclick = async () => {
+      try {
+        const url = new URL(input.value.trim());
+        if (url.origin !== location.origin || url.pathname !== location.pathname || !url.hash || await identity(url.hash) !== id) throw Error();
+        try { localStorage.setItem(storedKey(id),url.hash); } catch {}
+        location.hash = url.hash;
+      } catch {
+        input.setCustomValidity("Paste the complete original link for this recap.");
+        input.reportValidity();
+      }
+    };
+    input.oninput = () => input.setCustomValidity("");
+    slot.replaceChildren(input,open);
+  }
+  async function offer(fragment) {
+    if (!enabled || (!location.hash && appId())) return false;
+    const launch = new URL(location.href);
+    // A signed hosting URL may carry credentials in its query. Do not hand those to an installer.
+    launch.searchParams.delete("playback-app");
+    if (fragment.startsWith("#s1.")) launch.searchParams.delete("viewer");
+    if (launch.username || launch.password || launch.search) return false;
+    const current = generation;
+    const id = await identity(fragment);
+    if (current !== generation) return false;
+    launch.searchParams.set("playback-app",id);
+    launch.hash = "";
+    const logo = document.getElementById("playback-favicon")?.href;
+    const icons = [];
+    for (const size of [192,512]) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) break;
+      ctx.scale(size/64,size/64);
+      ctx.fillStyle = "#bca8ff";
+      ctx.fillRect(0,0,64,64);
+      ctx.fillStyle = "#201637";
+      ctx.beginPath(); ctx.moveTo(24,17); ctx.lineTo(47,32); ctx.lineTo(24,47); ctx.closePath(); ctx.fill();
+      icons.push({src:canvas.toDataURL(),sizes:size+"x"+size,type:"image/png"});
+    }
+    const name = "Playback recap";
+    const data = {id:launch.href,name,short_name:name,start_url:launch.href,
+      scope:new URL(".",launch).href,display:"standalone",background_color:"#15121b",theme_color:"#15121b",icons};
+    manifest = document.createElement("link");
+    manifest.rel = "manifest";
+    manifest.href = "data:application/manifest+json;charset=utf-8," + encodeURIComponent(JSON.stringify(data));
+    document.head.append(manifest);
+    if (logo && !document.querySelector('link[rel="apple-touch-icon"]')) {
+      const icon = document.createElement("link");
+      icon.rel = "apple-touch-icon";
+      icon.href = icons[0]?.src || logo;
+      document.head.append(icon);
+    }
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content",name);
+    const add = document.createElement("button"), help = document.createElement("p");
+    add.type = "button";
+    add.textContent = "Add to Home Screen";
+    help.setAttribute("role","status");
+    help.textContent = "Save your private link on this device to watch fullscreen.";
+    add.onclick = async () => {
+      // Keep the current tab usable if its storage is disabled or cleared.
+      const stateKey = fragment.startsWith("#s1.") ? "playbackStoryFragment" : "playbackRecapKey";
+      history.replaceState({...history.state,[stateKey]:fragment},"",ios ? launch.href + fragment : launch.href);
+      try { localStorage.setItem(storedKey(id),fragment); } catch {}
+      const pending = nativePrompt;
+      nativePrompt = null;
+      if (pending) {
+        try {
+          await pending.prompt();
+          const result = await pending.userChoice;
+          if (result.outcome === "accepted") {
+            add.hidden = true;
+            help.textContent = "Your recap is ready to watch.";
+            return;
+          }
+        } catch {}
+      }
+      help.textContent = ios
+        ? "In Safari, tap Share, then Add to Home Screen. Turn on Open as Web App if shown, then tap Add."
+        : "Open your browser menu and choose Install app or Add to Home screen.";
+    };
+    slot.replaceChildren(add,help);
+    return true;
+  }
+  return {offer,reset,savedFragment,recover};
+}
+
 // Only the selected story's display fields may enter a link. Never serialize an admin dataset.
 const storyLinkMaxLength = 8192;
 const storyLinkMaxBytes = 24 * 1024;

@@ -398,6 +398,9 @@ function localData(path,options={}) {
     for(const u of plex) workspacePrefs.profiles["plex:"+u.id] ??= {alias:freshAlias(workspacePrefs.profiles)};
     return {plex,seerr,profiles:workspacePrefs.profiles};
   }
+  if(endpoint==="viewing-history") {
+    return {plays:(backups.tautulli?.plays || []).filter(r=>!hidden.has(r.owner) && !hidden.has(profiles[r.owner]?.parent))};
+  }
   if(endpoint==="report") {
     const report=localReport(p.get("plex"),p.get("seerr"));
     const matched=offlineWatchedSeries(backups,report.plays);
