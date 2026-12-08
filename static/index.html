@@ -14,24 +14,30 @@
 <body>
 <div class="shell">
 <aside class="sidebar">
-  <a class="brand" href="#/overview" aria-label="Playback home"><span class="logo">▶</span> Playback</a>
+  <a class="brand" href="#/recaps" aria-label="Playback home"><span class="logo">▶</span> Playback</a>
   <nav aria-label="Workspace">
-    <a href="#/overview" data-view="overview" class="active"><span aria-hidden="true">◫</span> Plex Wrapped</a>
-    <a href="#/repeats" data-view="repeats"><span aria-hidden="true">↻</span> Repeat viewing</a>
-    <a href="#/shortplays" data-view="shortplays"><span aria-hidden="true">◷</span> Under 5% playback</a>
-    <a href="#/activity" data-view="activity"><span aria-hidden="true">▷</span> Viewing activity</a>
-    <a href="#/history" data-view="history"><span aria-hidden="true">◴</span> Viewing history</a>
-    <a href="#/requests" data-view="requests"><span aria-hidden="true">▤</span> Requests & storage</a>
-    <a href="#/issues" data-view="issues"><span aria-hidden="true">△</span> Unmatched &amp; missing</a>
+    <a href="#/recaps" data-view="overview"><span aria-hidden="true">◫</span> Recaps</a>
+    <a href="#/activity" data-view="activity"><span aria-hidden="true">▷</span> Viewing Activity</a>
+    <a href="#/analysis" data-view="analysis"><span aria-hidden="true">▤</span> Data Analysis</a>
     <a href="#/users" data-view="users"><span aria-hidden="true">◎</span> Users</a>
-    <a href="#/connections" data-view="connections"><span aria-hidden="true">⚙</span> Connections</a>
+    <a href="#/sources" data-view="connections"><span aria-hidden="true">⚙</span> Sources</a>
   </nav>
-  <div class="sidebar-foot"><span class="signal"></span><span id="mode-label">Demo workspace</span></div>
+  <div class="sidebar-foot"><span class="signal"></span><span id="mode-label">Playback workspace</span></div>
 </aside>
 <main>
 <header class="topbar"><span>Plex admin workspace</span><div><button class="ghost" id="discard-import" type="button" hidden>Forget this import</button> <button class="ghost" id="quick-options">Quick options</button> <button class="ghost" data-view="connections">Sources <span aria-hidden="true">↗</span></button></div></header>
 <section id="workspace">
-  <div class="page-title"><div><h1 id="heading">Report overview</h1><p id="subheading">Review viewing history and request storage, then share the highlights.</p></div><button class="primary" id="wrapped">↗ &nbsp; Export Wrapped</button></div>
+  <div class="page-title"><div><h1 id="heading">Recaps</h1><p id="subheading">Review viewing highlights for the selected period.</p></div><button class="primary" id="wrapped">Export recap</button></div>
+  <nav id="analysis-nav" class="section-nav" aria-label="Data Analysis" hidden>
+    <a href="#/analysis/repeats" data-view="repeats">Repeat viewing</a>
+    <a href="#/analysis/under-5" data-view="shortplays">Under 5% playback</a>
+    <a href="#/analysis/requests" data-view="requests">Requests &amp; storage</a>
+    <a href="#/analysis/unmatched" data-view="issues">Unmatched &amp; missing</a>
+  </nav>
+  <nav id="activity-nav" class="section-nav" aria-label="Viewing Activity" hidden>
+    <a href="#/activity" data-view="activity">Review activity</a>
+    <a href="#/history" data-view="history">Viewing history</a>
+  </nav>
   <form id="scope" class="scope">
     <label id="storage-field" hidden>Requester · at least 20 GB<select id="storage-user"></select></label>
     <label>Plex user<select id="plex" required></select></label>
@@ -75,7 +81,7 @@
     <button class="primary" type="submit">Save branding</button>
   </form>
 </dialog>
-<dialog id="layout-dialog" aria-labelledby="layout-heading"><div class="dialog-head"><h2 id="layout-heading">Build your Wrapped report</h2><button class="ghost" id="layout-close" aria-label="Close report options">✕</button></div>
+<dialog id="layout-dialog" aria-labelledby="layout-heading"><div class="dialog-head"><h2 id="layout-heading">Build your recap</h2><button class="ghost" id="layout-close" aria-label="Close report options">✕</button></div>
 <form id="report-layout"><div id="layout-format"></div><p>Choose sections for the PDF or viewer webpage and set their order. Leave an item limit blank to include everything.</p><div id="layout-rows"></div>
 <div class="dialog-actions"><button class="primary">Preview report</button></div></form></dialog>
 <dialog id="preview" aria-labelledby="preview-heading"><div class="dialog-head"><h2 id="preview-heading"></h2><button class="ghost" id="close-preview" aria-label="Close preview">✕</button></div><div id="preview-body"></div><div class="dialog-actions" id="preview-actions"></div></dialog>

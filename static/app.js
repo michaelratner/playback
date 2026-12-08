@@ -5,6 +5,7 @@ import {createHostedRecap,hostedRecapGeneratorSource} from "./hosted-recap.js";
 import {drawShareCard, describeShareCard, registerShareCard} from "./share-card.js";
 import {demoReport, demoUsers, demoPosterStyles} from "./demo.js";
 import {prepareViewingHistory, mountViewingHistory, viewingHistoryCss} from "./history.js";
+import {mountActivityReview} from "./activity.js";
 
 const offline = globalThis.playbackOffline;
 const samplePage = !!offline && location.hash === "#/sample";
@@ -34,21 +35,40 @@ function coverWatchTime(seconds) {
   return countLabel(Math.floor(seconds/3600),"hour");
 }
 const pages = {
-  overview: ["Plex Wrapped","Review viewing highlights for the selected period."],
+  setup: ["Set up Playback","Choose how to start your workspace."],
+  overview: ["Recaps","Review viewing highlights for the selected period."],
   repeats: ["Repeat viewing","Inspect individual sessions for each movie or episode in the selected period."],
   shortplays: ["Under 5% playback","Review movies and episodes with less than 5% of their runtime played across sessions in this report period."],
-  activity: ["Viewing activity","Choose which plays count toward Wrapped."],
+  activity: ["Viewing Activity","Review sessions and choose which plays count toward a recap."],
   history: ["Viewing history","Browse playback sessions across your visible Plex accounts."],
   requests: ["Requests & storage","Review each request and its currently matched media files."],
   issues: ["Unmatched requests & storage issues","Review all requesters for missing files, unmatched requests, and aired episodes missing from requested seasons."],
   users: ["Users","Inspect the selected Plex account’s all-time playback, Seerr requests, and Sonarr requester tags."],
-  connections: ["Connections","Manage the services used for your reports."],
+  connections: ["Sources","Manage the data used for your recaps."],
 };
+const viewPaths={overview:"recaps",connections:"sources",repeats:"analysis/repeats",shortplays:"analysis/under-5",
+  requests:"analysis/requests",issues:"analysis/unmatched"};
+const analysisPages=["repeats","shortplays","requests","issues"];
 function routeFromUrl() {
   const route = location.hash.slice(2);
-  return location.hash.startsWith("#/") && Object.hasOwn(pages,route) ? route : "overview";
+  if (route==="analysis") return "repeats";
+  if (["restore","sources/optional","sources/tautulli","sources/live"].includes(route)) return "connections";
+  if (Object.hasOwn(pages,route)) return route;
+  return Object.keys(viewPaths).find(key=>viewPaths[key]===route) || "overview";
 }
-let mode = "demo", connection = {}, view = routeFromUrl(), users = {};
+let mode = "demo", connection = {}, view = routeFromUrl(), users = {plex:[],seerr:[]};
+let demoSelected=false;
+function hasSources() {
+  return offline ? offline.hasSources() : Object.values(connection).some(Boolean);
+}
+function workspaceRoute() {
+  const route=routeFromUrl();
+  if (!hasSources() && !demoSelected && route!=="connections") {
+    if (location.hash!=="#/setup") history.replaceState(null,"","#/setup");
+    return "setup";
+  }
+  return route;
+}
 let ready = false;
 let storageUpdated, ranking, rankVersion = 0, reportVersion = 0;
 let dataset, query = "", periodOnly = false, page = 0, busy = false;
@@ -56,17 +76,97 @@ const excluded = {plays: new Set(), requests: new Set()};
 const marked = new Set();
 const pageSize = 40;
 
-let urls = {}, testResults = {}, allActivity = false;
-const restored = new Set();
+let urls = {}, testResults = {};
 function flagSessions(rows) {
   const seen = new Set();
   for (const row of rows) {
-    const signature = JSON.stringify([row.owner,row.rating || row.title,row.at,row.seconds,row.device]);
+    const signature = JSON.stringify([row.sourceOwner || row.owner,row.rating || row.title,row.at,row.seconds,row.device]);
     if (seen.has(signature)) row.flag = "Duplicate session";
     else if (row.seconds <= 0) row.flag = "Zero watch time";
     else if (row.runtime && row.seconds > row.runtime * 1.5) row.flag = "Over 150% of runtime";
     else if (row.stopped && (row.seconds > row.stopped - row.at + 60)) row.flag = "Duration exceeds elapsed time";
     seen.add(signature);
+  }
+}
+// Review choices follow the original account and record across report scopes.
+// Include the start time so a reused history ID cannot inherit an old choice.
+const playbackReview = new Map();
+const reportPlayIds = new Map();
+let reviewSavePending=false;
+function reviewKey(kind,row) {
+  const owner=kind==="play" ? row.sourceOwner || row.owner :
+    row.requester!=null ? "seerr:"+row.requester : row.sourceOwner || row.owner;
+  return JSON.stringify([kind,owner,String(row.sourceId ?? row.id),kind==="play" ? Number(row.at) : 0]);
+}
+function exportPlaybackReview() {
+  return Array.from(playbackReview,([key,state])=>[...JSON.parse(key),state])
+    .filter(([,owner])=>owner && !owner.startsWith("demo:"));
+}
+function validatePlaybackReview(rows) {
+  if (!Array.isArray(rows)) throw Error("Invalid playback review records.");
+  const keys=new Set();
+  return rows.map(row=>{
+    if (!Array.isArray(row) || row.length!==5) throw Error("Invalid playback review record.");
+    const [kind,owner,id,at,state]=row;
+    const play=kind==="play";
+    if (!["play","request","mark"].includes(kind) || typeof owner!=="string" ||
+        !(play ? /^plex:[0-9]{1,24}$/ : /^seerr:[0-9]{1,24}$/).test(owner) ||
+        typeof id!=="string" || !(play ? /^\d{1,24}$/ : /^(?:\d{1,24}|sonarr:\d{1,24}:\d{1,24}:\d{1,24})$/).test(id) ||
+        !Number.isSafeInteger(at) || at<0 || (!play && at!==0) ||
+        !(play ? ["include","exclude","short"] : kind==="request" ? ["exclude"] : ["mark"]).includes(state))
+      throw Error("Invalid playback review record.");
+    const key=JSON.stringify(row.slice(0,4));
+    if (keys.has(key)) throw Error("Duplicate playback review record.");
+    keys.add(key);
+    return [kind,owner,id,at,state];
+  });
+}
+function importPlaybackReview(rows) {
+  const entries=validatePlaybackReview(rows).map(row=>[JSON.stringify(row.slice(0,4)),row[4]]);
+  playbackReview.clear();
+  for (const [key,state] of entries) playbackReview.set(key,state);
+}
+function recordReview(key,state) {
+  if (state===playbackReview.get(key)) return;
+  if (state) playbackReview.set(key,state); else playbackReview.delete(key);
+  if (offline && rememberWorkspace && !reviewSavePending) {
+    reviewSavePending=true;
+    queueMicrotask(()=>{reviewSavePending=false; saveWorkspace();});
+  }
+}
+function getActivityIncluded(row) {
+  const choice=playbackReview.get(reviewKey("play",row));
+  return choice ? choice==="include" : !row.flag;
+}
+function mirrorPlayReview(id,choice,flag) {
+  if (choice==="short") shortExclusions.add(id); else shortExclusions.delete(id);
+  if (choice==="exclude" || choice==="short" || (!choice && flag)) excluded.plays.add(id);
+  else excluded.plays.delete(id);
+}
+function setActivityIncluded(row,include,short=false) {
+  const key=reviewKey("play",row);
+  const choice=include ? (row.flag ? "include" : undefined) : (short ? "short" : "exclude");
+  recordReview(key,choice);
+  const reportRow=reportPlayIds.get(key);
+  if (reportRow) mirrorPlayReview(reportRow.id,choice,reportRow.flag);
+}
+function setRequestIncluded(row,include) {
+  recordReview(reviewKey("request",row),include ? undefined : "exclude");
+  if (include) excluded.requests.delete(row.id); else excluded.requests.add(row.id);
+}
+function restoreReportReview(report,selection) {
+  for (const set of [excluded.plays,excluded.requests,marked,shortExclusions]) set.clear();
+  reportPlayIds.clear();
+  for (const row of report.plays) {
+    row.sourceOwner ??= row.owner || plexKey(selection.plex);
+    const key=reviewKey("play",row);
+    reportPlayIds.set(key,row);
+    mirrorPlayReview(row.id,playbackReview.get(key),row.flag);
+  }
+  for (const row of report.requests) {
+    row.sourceOwner ??= row.owner || plexKey(selection.plex);
+    if (playbackReview.has(reviewKey("request",row))) excluded.requests.add(row.id);
+    if (playbackReview.has(reviewKey("mark",row))) marked.add(String(row.id));
   }
 }
 const periodPlay = row => {
@@ -438,7 +538,7 @@ function directory() {
   const hiddenRows=rows.filter(([key])=>hidden.has(key));
   const action=(key,a,visible)=>`<button class="ghost" data-show-user="${visible}" data-user-key="${escape(key)}" data-name="${escape(a.name)}" aria-label="${visible?"Show":"Hide"} ${escape(a.name)}" ${savingVisibility?"disabled":""}>${visible?"Show":"Hide"}</button>`;
   const setup=offline && users.plex?.length ? '<button class="secondary" type="button" data-edit-viewer-setup>Choose recap viewers</button>' : "";
-  const importLink=offline && !users.plex?.length ? '<a href="#/connections">Open a Tautulli backup</a>' : "";
+  const importLink=offline && !users.plex?.length ? '<a href="#/sources">Open a Tautulli backup</a>' : "";
   return `${mappingPanel()}<section class="panel"><div class="panel-head"><div><h2>Visible users · ${visibleRows.length}</h2><p>${setup ? "Choose who can receive a recap and who contributes to server statistics." : "Visible users appear in report pickers and storage findings."}</p></div>${setup || importLink}</div>
   <div class="connection-list">${visibleRows.map(([key,a]) => `<div class="connection"><span><strong>${escape(a.name)}</strong><small> ${escape([a.plex != null && "Plex "+a.plex,a.requesters && "Seerr "+a.requesters.join(", ")].filter(Boolean).join(" · "))}</small></span>
   ${action(key,a,false)}<label><input type="checkbox" data-global="${escape(key)}" aria-label="Include ${escape(a.name)} in global stats" ${globalExclusions.has(key) ? "" : "checked"} ${savingVisibility ? "disabled" : ""}> Include in global stats</label>${profileForm(key,a,accounts)}</div>`).join("")}</div></section>
@@ -532,7 +632,7 @@ function demoAggregate() {
     if (!result.owners.includes(owner)) result.owners.push(owner);
     const report = demoReport(id);
     for (const type of ["plays","requests"]) {
-      for (const row of report[type]) result[type].push({...row,id:key+"/"+row.id,owner});
+      for (const row of report[type]) result[type].push({...row,sourceId:row.id,sourceOwner:key,id:key+"/"+row.id,owner});
     }
   }
   result.plays.sort((a,b)=>b.at-a.at);
@@ -540,13 +640,14 @@ function demoAggregate() {
 }
 
 function demo() {
+  demoSelected=true;
   mode = "demo";
   dataset = null;
   populatePickers();
   render();
   $("seerr-field").hidden = true;
   $("mode-label").textContent = "Demo workspace";
-  if (view === "history") return;
+  if (view === "history" || view === "activity") return;
   if (view === "requests") return loadRanking();
   if (view === "issues") return loadIssues();
   return update();
@@ -566,6 +667,7 @@ async function live() {
       $("scope").querySelector("button").disabled=false;
     }
     mode = "live";
+    demoSelected=false;
     historyRevision++;
     // Importing a different backup already resets the report. Editing audience
     // choices on the existing backup should preserve the viewer's manual review.
@@ -575,12 +677,14 @@ async function live() {
     render();
     $("seerr-field").hidden = !users.seerr.length;
     $("mode-label").textContent = offline ? "Offline backups" : "Local services";
-    if (view === "history") return;
+    if (view === "history" || view === "activity") return true;
     if (view === "issues") await loadIssues();
     else if (view === "requests") await loadRanking();
     else if ($("plex").value && (!offline || view!=="connections" || dataset)) await update();
+    return true;
   } catch (error) {
     tell(error.message);
+    return false;
   }
 }
 
@@ -616,13 +720,6 @@ async function update(refreshHistory = false) {
     const result = mode === "demo" ? (selection.plex === "all" ? demoAggregate() : demoReport(Number(selection.plex), start, end)) :
       await get("/api/report?" + new URLSearchParams(selection));
     if (version !== reportVersion) return;
-    if (!dataset || dataset.mode !== mode || dataset.plex !== selection.plex || dataset.seerr !== selection.seerr) {
-      excluded.plays.clear();
-      excluded.requests.clear();
-      marked.clear();
-      restored.clear();
-      shortExclusions.clear();
-    }
     result.requests.forEach((row,index)=>{ if (row.type==="TV series") row.episodeDetailKey=index; });
     for (const row of result.plays) {
       if (row.type !== "episode") continue;
@@ -630,7 +727,7 @@ async function update(refreshHistory = false) {
       row.title = `S${index(row.season)}E${index(row.episode)} · ${row.title}`;
     }
     flagSessions(result.plays);
-    for (const row of result.plays) if (row.flag && !restored.has(row.id)) excluded.plays.add(row.id);
+    restoreReportReview(result,selection);
     const rangeFloor=viewerRangeFloor(selection.plex,result.plays,today);
     const dates=selection.rangePreset==="custom" ? clipReportDates(selection.start,selection.end,rangeFloor) : presetDates(selection.rangePreset,today,rangeFloor);
     // A calendar preset can be unavailable after switching to a newer viewer.
@@ -2280,40 +2377,35 @@ function overview() {
     ${highlights(data)}${wrappedMetrics(data)}${episodeSummary(data.shows)}${comparisonChart()}${periodRankings(dataset.plex==="all"?Infinity:10)}${popularTitles()}${dataUsage(Infinity,true)}${shareCardFooter(card)}</article>`;
 }
 
-function visibleRows(type) {
-  let rows = type === "requests" ? sorted(dataset.requests.filter(r=>fulfilledRequest(r) && mediaTypes.has(r.type))) : dataset.plays.filter(row => allActivity || periodPlay(row));
-  if (type === "requests" && periodOnly) rows = rows.filter(inRange);
-  return rows.filter(row => row.title.toLowerCase().includes(query.toLowerCase()));
+function visibleRequestRows() {
+  let rows=sorted(dataset.requests.filter(row=>fulfilledRequest(row) && mediaTypes.has(row.type)));
+  if (periodOnly) rows=rows.filter(inRange);
+  return rows.filter(row=>row.title.toLowerCase().includes(query.toLowerCase()));
 }
 
-function review(type) {
-  const requests = type === "requests";
-  const rows = visibleRows(type);
-  const selectedCount = rows.filter(row => !excluded[type].has(row.id)).length;
-  const pagesCount = Math.max(1, Math.ceil(rows.length/pageSize));
-  page = Math.min(page,pagesCount-1);
-  return `<section class="panel"><div class="panel-head"><div><h2>${requests ? "Requests & storage" : "Playback history"}</h2>
-    <p>${escape(dataset.user)} · ${requests ? "All request dates" : allActivity ? "All viewing dates" : escape(period())}</p></div>
-    ${requests ? '<button class="primary" data-action="checklist">Open checklist ↗</button>' : ""}
-    </div><div class="tools">
+function requestReview() {
+  const rows=visibleRequestRows();
+  const selectedCount=rows.filter(row=>!excluded.requests.has(row.id)).length;
+  const pagesCount=Math.max(1,Math.ceil(rows.length/pageSize));
+  page=Math.min(page,pagesCount-1);
+  return `<section class="panel"><div class="panel-head"><div><h2>Requests &amp; storage</h2>
+    <p>${escape(dataset.user)} · All request dates</p></div>
+    <button class="primary" data-action="checklist">Open checklist ↗</button></div><div class="tools">
     <input type="search" id="search" aria-label="Search titles" placeholder="Search titles" value="${escape(query)}">
-    ${requests ? ["Movie","TV series"].map(t=>`<label><input type="checkbox" data-media-type="${t}" ${mediaTypes.has(t)?"checked":""}> ${t==="Movie"?"Movies":"TV"}</label>`).join("") : `<label><input id="all-activity" type="checkbox" ${allActivity ? "checked" : ""}> Review all-time sessions</label>`}
-
+    ${["Movie","TV series"].map(t=>`<label><input type="checkbox" data-media-type="${t}" ${mediaTypes.has(t)?"checked":""}> ${t==="Movie"?"Movies":"TV"}</label>`).join("")}
     <button class="ghost" data-action="include">Include matches</button><button class="ghost" data-action="exclude">Exclude matches</button>
     <span class="count">${selectedCount} of ${rows.length} matching rows included</span></div>
-    <div class="table-wrap"><table class="selection-table"><thead><tr><th>Include</th>${requests ? sortHeader("title","Title") : "<th>Title</th>"}
-    ${requests ? sortHeader("date","Requested") : "<th>Played</th>"}${requests ? sortHeader("last","Last watched") : ""}<th title="${requests ? 'Approved: accepted for acquisition. Completed: Seerr recorded the requested movie or seasons as available.' : 'Playback device'}">${requests ? "Status" : "Device"}</th>${requests ? sortHeader("size","Storage") : "<th>Watch time</th>"}</tr></thead><tbody>
-    ${rows.slice(page*pageSize,(page+1)*pageSize).map(row => `<tr class="${excluded[type].has(row.id) ? "excluded" : ""}">
-      <td><input type="checkbox" data-row="${escape(row.id)}" aria-label="Include ${escape(row.title)}" ${excluded[type].has(row.id) ? "" : "checked"}></td>
-      <td><strong>${escape(row.title)}</strong><small>${escape(requests ? fileMeta(row) : row.type)}</small>${requests ? statusMarkup(row,true) : escape(row.flag || "")}</td>
-      <td class="${requests ? ageClass(row) : ""}">${escape(requests ? requestDateLabel(row) : playDay(row.at))}</td>
-      ${requests ? `<td>${watchedDate(matchingPlays(row))}</td>` : ""}
-      <td>${escape(requests ? row.status : row.device)}${requests ? `<small>${escape(row.note)}</small>` : ""}</td>
-      <td>${escape(requests ? formatBytes(size(row)) : hours(row.seconds))}${requests ? `<small>${escape(storageFinding(row))}</small>` : ""}</td></tr>`).join("")}
-    </tbody></table></div>${rows.length ? "" : '<p class="empty">No matching rows.</p>'}
-    ${pagesCount > 1 ? `<div class="panel-head"><button class="ghost" data-action="prev" ${page === 0 ? "disabled" : ""}>Previous</button>
-    <p>Page ${page+1} of ${pagesCount}</p><button class="ghost" data-action="next" ${page+1 === pagesCount ? "disabled" : ""}>Next</button></div>` : ""}
-    ${requests ? storageSummaryFor(rows.filter(row=>!excluded.requests.has(row.id))) : ""}</section>`;
+    <div class="table-wrap"><table class="selection-table"><thead><tr><th>Include</th>${sortHeader("title","Title")}
+    ${sortHeader("date","Requested")}${sortHeader("last","Last watched")}<th title="Approved: accepted for acquisition. Completed: Seerr recorded the requested movie or seasons as available.">Status</th>${sortHeader("size","Storage")}</tr></thead><tbody>
+    ${rows.slice(page*pageSize,(page+1)*pageSize).map(row=>`<tr class="${excluded.requests.has(row.id)?"excluded":""}">
+      <td><input type="checkbox" data-row="${escape(row.id)}" aria-label="Include ${escape(row.title)}" ${excluded.requests.has(row.id)?"":"checked"}></td>
+      <td><strong>${escape(row.title)}</strong><small>${escape(fileMeta(row))}</small>${statusMarkup(row,true)}</td>
+      <td class="${ageClass(row)}">${escape(requestDateLabel(row))}</td><td>${watchedDate(matchingPlays(row))}</td>
+      <td>${escape(row.status)}<small>${escape(row.note)}</small></td><td>${escape(formatBytes(size(row)))}<small>${escape(storageFinding(row))}</small></td></tr>`).join("")}
+    </tbody></table></div>${rows.length?"":'<p class="empty">No matching rows.</p>'}
+    ${pagesCount>1?`<div class="panel-head"><button class="ghost" data-action="prev" ${page===0?"disabled":""}>Previous</button>
+    <p>Page ${page+1} of ${pagesCount}</p><button class="ghost" data-action="next" ${page+1===pagesCount?"disabled":""}>Next</button></div>`:""}
+    ${storageSummaryFor(rows.filter(row=>!excluded.requests.has(row.id)))}</section>`;
 }
 
 let audit = null, auditVersion = 0;
@@ -2446,8 +2538,31 @@ function connectionGuide() {
         ${method("Database backup",service.backupBenefit,service.backupTradeoff)}</div></section>`).join("")}
   </section>`;
 }
+function setupPanel() {
+  const openDatabase=offline
+    ? '<label class="backup-picker primary">Open Tautulli database<input type="file" data-backup="tautulli" data-single-file aria-label="Open Tautulli database"></label>'
+    : '<a class="primary" href="/offline#/sources/tautulli">Open browser importer</a>';
+  const optionalLink=offline ? "#/sources/optional" : "/offline#/sources/optional";
+  const restore=offline ? '<button class="secondary" type="button" data-restore-workspace>Restore backup</button>'
+    : '<a class="secondary" href="/offline#/restore">Restore backup</a>';
+  return `<div class="setup-choices">
+    <section class="setup-choice setup-quick"><p class="setup-kicker">Easiest setup</p><h2>Quick recap</h2>
+      <p>Open <code>tautulli.db</code> on this device and choose your viewers. A single backup gives you a point-in-time recap with watch time, top titles and viewer rankings.</p>
+      <details class="setup-file-help"><summary>Where do I find the file?</summary><p>In Tautulli, go to <strong>Settings → Import &amp; Backups → Backup Database</strong>. Choose the resulting database file.</p></details>
+      <div class="setup-actions">${openDatabase}</div></section>
+    <section class="setup-choice"><h2>Add requests and storage</h2><p>Start with Tautulli and add the sources you use.</p>
+      <dl class="setup-services"><dt>Seerr</dt><dd>Who requested each title and when. Pair with Tautulli to see whether they watched it.</dd>
+      <dt>Radarr</dt><dd>Movie file sizes and storage used by requested movies.</dd>
+      <dt>Sonarr</dt><dd>TV file sizes, aired episodes and series completion.</dd></dl>
+      <div class="setup-actions"><a class="secondary" href="${optionalLink}">Choose sources</a></div></section>
+    <section class="setup-choice"><h2>Restore a workspace</h2><p>Use a Playback backup to bring back your settings and any recap data saved with them.</p>
+      <div class="setup-actions">${restore}</div></section>
+    </div><div class="setup-links"><a class="sample-recap-link" href="${offline?"":"/offline"}#/sample" target="_blank" rel="noopener">Try a sample recap</a>
+      ${!offline && !sharing.remote ? '<a href="#/sources/live">Connect live services</a>' : ""}</div>`;
+}
+
 function sources() {
-  if (offline) return offline.readiness() + offline.panel() + connectionGuide();
+  if (offline) return offline.readiness() + offline.panel() + offline.backupPanel() + connectionGuide();
   const labels = {tautulli:"Viewing history",seerr:"Users and media requests",radarr:"Movie files",sonarr:"Episode files"};
   const network = sharing.remote ? "" : `<section class="panel"><div class="panel-head"><div><h2>Local network access</h2>
     ${sharing.url ? `<p>Open <a href="${escape(sharing.url)}">${escape(sharing.url)}</a> on your home network.</p>` : "<p>Only this Mac can connect.</p>"}
@@ -2455,7 +2570,9 @@ function sources() {
     <form id="network-settings" class="scope"><label>Network access<select name="mode">${[["off","Off"],["open","On · No password"],["password","On · Password protected"]].map(([key,label])=>`<option value="${key}" ${(sharing.mode || "off")===key?"selected":""}>${label}</option>`).join("")}</select></label>
     <label>Host LAN address<input name="address" value="${escape(sharing.address || "")}" placeholder="192.168.1.10"></label>
     <button class="secondary">Apply</button><small>With no password, anyone who can reach this address can use the dashboard.</small></form></section>`;
-  return `${connectionGuide()}${network}<section class="panel"><div class="panel-head"><div><h2>Import a database without API keys</h2><p>Open a Tautulli database in your browser. Additional service backups can supply requests and file sizes.</p></div><a href="/offline">Open local database importer</a><a href="/Playback-offline.html" download>Download offline edition</a><a href="/Playback-web.zip" download>Download self-hostable web utility</a><a href="/Playback-source.zip" download>Download MIT-licensed source</a></div></section><section class="panel"><div class="panel-head"><div><h2>Service configuration</h2><p>Connect Tautulli and Seerr to load local users. Enter each service’s URL, then paste its API key or select its configuration folder to read the key.</p></div></div>
+  return `<section class="panel"><div class="panel-head"><div><h2>Use local files</h2><p>Open a database to create a recap or restore a saved Playback workspace in your browser.</p>
+  <div class="setup-links"><a href="/offline#/sources">Open local database importer</a><a href="/offline#/restore">Restore a workspace</a><a href="/Playback-offline.html" download>Download offline edition</a><a href="/Playback-web.zip" download>Download self-hostable web utility</a><a href="/Playback-source.zip" download>Download MIT-licensed source</a></div></div></div></section>
+  <section class="panel" id="live-service-settings"><div class="panel-head"><div><h2>Live services</h2><p>Connect Tautulli to load viewing history. Seerr, Radarr and Sonarr are optional. Enter each service’s URL, then paste its API key or select its configuration folder to read the key.</p></div></div>
   <div class="connection-list">${Object.entries(labels).map(([service,label]) => `<div class="connection"><div>
   <strong>${service[0].toUpperCase()+service.slice(1)}</strong><p>${label}</p><small>${escape(urls[service])}</small></div>
   <span class="${connection[service] ? "configured" : ""}">${connection[service] ? "Configured" : "Setup needed"}</span>${sharing.remote ? "" : `<button class="ghost" data-edit="${service}">Edit</button>`}<button class="ghost" data-test="${service}" ${connection[service] ? "" : "disabled"}>Test</button><small id="test-${service}">${escape(testResults[service] || "")}</small></div>`).join("")}</div>
@@ -2466,19 +2583,20 @@ function sources() {
   <label>API key<input type="password" id="service-key" placeholder="Leave blank to keep saved key" autocomplete="off"></label>
   <button class="secondary">Save connection</button></form>`}
   <div class="connection-actions"><button class="primary" data-action="live" ${!connection.tautulli || busy ? "disabled" : ""}>Load local users</button>
-  <button class="ghost" data-action="demo" ${busy ? "disabled" : ""}>Open demo</button></div></section>`;
+  <button class="ghost" data-action="demo" ${busy ? "disabled" : ""}>Open demo</button></div></section>${network}${connectionGuide()}`;
 }
 
 let historyRevision=0;
-function adminHistory() {
+function adminHistory(filters) {
+  const targetView=view, activity=view==="activity";
   const content=$("content");
   const viewers=(plexRoster() || []).map(u=>({id:plexKey(u.id),name:u.name,username:u.username}))
     .filter(u=>!hidden.has(u.id) && !hidden.has(profiles[u.id]?.parent))
     .sort((a,b)=>a.name.localeCompare(b.name));
-  const key=JSON.stringify([mode,historyRevision,completion,viewers.map(u=>[u.id,profiles[u.id]?.parent])]);
+  const key=JSON.stringify([targetView,mode,historyRevision,completion,viewers.map(u=>[u.id,u.name,profiles[u.id]?.parent])]);
   if (content.firstElementChild?.dataset.historyKey===key) return;
   const panel=document.createElement("section");
-  panel.className="panel wrapped-section";
+  panel.className=activity?"panel":"panel wrapped-section";
   panel.dataset.historyKey=key;
   content.replaceChildren(panel);
   if (!document.getElementById("viewing-history-style")) {
@@ -2497,12 +2615,40 @@ function adminHistory() {
         }
       } else plays=(await get("/api/viewing-history")).plays;
     }
-    if (!panel.isConnected || view!=="history") return;
+    if (!panel.isConnected || view!==targetView) return;
     const allowed=new Set(viewers.map(v=>v.id));
     plays=plays.filter(r=>allowed.has(r.owner)).map(r=>({...r,viewer:r.owner}));
     flagSessions(plays);
+    if (activity) {
+      mountActivityReview(panel,plays,viewers,{
+        escape, identity:mediaIdentity, dayKey:dateKey, floor:historyOrigin, today, day,
+        presets, range:presetDates, viewerFloor:viewerRangeFloor, formatDuration:sessionDuration,
+        getIncluded:getActivityIncluded, setIncluded:setActivityIncluded,
+        reviewChanged:()=>{if(dataset)loadComparison(dataset);}, filters,
+        refresh:!offline && mode==="live" ? refreshActivity : null
+      });
+      return;
+    }
     for (const r of plays) r.owner=profiles[r.owner]?.parent || r.owner;
     mountViewingHistory(panel,prepareViewingHistory(plays,{admin:true,thresholds:completion,identity:mediaIdentity}),{viewers});
+  }
+  async function refreshActivity(filters,button) {
+    const selected=viewers.filter(user=>!filters.user || user.id===filters.user);
+    const primaries=[...new Set(selected.map(user=>profiles[user.id]?.parent || user.id))];
+    button.disabled=true;
+    try {
+      for (const [i,primary] of primaries.entries()) {
+        button.textContent="Refreshing "+(i+1)+" of "+primaries.length+"…";
+        await get("/api/history-refresh?"+new URLSearchParams({plex:primary.split(":")[1]}),{method:"POST"});
+      }
+      historyRevision++;
+      if (panel.isConnected && view===targetView) adminHistory(filters);
+    } catch(error) {
+      if (panel.isConnected) tell(error.message);
+    } finally {
+      button.disabled=false;
+      button.textContent="Refresh viewing history";
+    }
   }
   load().catch(error=>{
     if (!panel.isConnected) return;
@@ -2513,7 +2659,7 @@ function adminHistory() {
 }
 
 function render() {
-  const loading = busy && !["connections","issues","history"].includes(view);
+  const loading = busy && !["setup","connections","issues","history","activity"].includes(view);
   $("load-state").hidden = !loading;
   $("load-state").textContent = loading ? "Loading "+loadingUser+"’s report…" : "";
   $("content").classList.toggle("loading-report",loading);
@@ -2532,8 +2678,8 @@ function render() {
   $("plex").parentElement.hidden = view === "requests";
   $("plex").required = view !== "requests";
   $("seerr-field").hidden = mode !== "live" || view === "requests" || !users.seerr?.length;
-  $("scope").hidden = ["connections","issues","history"].includes(view);
-  $("wrapped").hidden = ["connections","requests","users","issues","history"].includes(view);
+  $("scope").hidden = ["setup","connections","issues","history","activity"].includes(view);
+  $("wrapped").hidden = ["setup","connections","requests","users","issues","history","activity"].includes(view);
   const hideDates=["requests","users"].includes(view);
   for (const id of ["preset","start","end"]) {
     $(id).parentElement.hidden=hideDates;
@@ -2544,17 +2690,28 @@ function render() {
   $("wrapped").disabled = busy || !dataset;
   $("overview-format").hidden=view!=="overview" || !dataset;
   $("overview-format").inert=loading;
+  const analysis=analysisPages.includes(view), activity=["activity","history"].includes(view);
+  $("analysis-nav").hidden=!analysis;
+  $("activity-nav").hidden=!activity;
   for (const button of document.querySelectorAll("nav [data-view]")) {
-    button.classList.toggle("active",button.dataset.view === view);
-    if (button.dataset.view === view) button.setAttribute("aria-current","page");
+    const target=button.dataset.view;
+    const active=target===view || (button.closest(".sidebar") &&
+      ((target==="analysis" && analysis) || (target==="activity" && activity) || (target==="connections" && view==="setup")));
+    button.classList.toggle("active",!!active);
+    if (active) button.setAttribute("aria-current",target===view?"page":"location");
     else button.removeAttribute("aria-current");
   }
+  if (view==="setup") { $("content").innerHTML=setupPanel(); return; }
   if (loading && dataset && $("content").childElementCount) return;
-  if (view==="history") { adminHistory(); return; }
+  if (view==="history" || view==="activity") { adminHistory(); return; }
   $("content").innerHTML = view === "issues" ? issuesPage() : view === "connections" ? sources() : view === "users" ? directory() : !dataset || (view === "requests" && (!ranking?.length || !dataset.storage || String(dataset.mode === "demo" ? dataset.plex : dataset.seerr) !== $("storage-user").value)) ? "" :
-    view === "shortplays" ? shortReview() : view === "repeats" ? repeatAnalysis() : view === "overview" ? overview() : review(view === "requests" ? "requests" : "plays");
+    view === "shortplays" ? shortReview() : view === "repeats" ? repeatAnalysis() : view === "overview" ? overview() : requestReview();
   if (offline && users.plex?.length && !$("plex").value && ["overview","repeats","shortplays","activity"].includes(view)) {
     $("content").innerHTML='<section class="panel"><div class="panel-head"><h2>No recap viewers selected</h2><button class="secondary" type="button" data-edit-viewer-setup>Choose recap viewers</button></div></section>';
+  }
+  if (view==="overview" && !busy && !dataset && !users.plex.length && mode==="live") {
+    const message=offline?.hasSource("tautulli") ? "This Tautulli backup contains no viewers with viewing history." : "Add Tautulli viewing history to generate recaps.";
+    $("content").innerHTML='<section class="panel"><div class="panel-head"><div><h2>Viewing history</h2><p>'+message+'</p><a href="#/sources">Open Sources</a></div></div></section>';
   }
 }
 
@@ -2744,8 +2901,7 @@ function viewerComparisonDays(report, source, popularEnabled, from=report.start,
   const includeAliases=!sharedSections || ["comparison","ranking","usage"].some(section=>sharedSections.has(section));
   flagSessions(source.plays);
   for (const r of source.plays) {
-    const own = report.plex==="all" || r.owner===root;
-    if ((own && excluded.plays.has(r.id)) || (r.flag && !(own && restored.has(r.id)))) continue;
+    if (!getActivityIncluded(r)) continue;
     const owner = r.owner, day = dateKey(new Date(r.at*1000));
     if (day<from || (through && day>through)) continue;
     if (r.seconds>0) activeOwners.add(owner);
@@ -3341,7 +3497,7 @@ async function openSampleRecap() {
   Object.assign(dataset,{rangeFloor,firstStream});
   const page=viewerContents(snapshot,demoPosterStyles(posterVariable));
   const viewer=document.createElement("main");
-  viewer.innerHTML='<header class="sample-intro"><strong>Sample recap</strong> · Fictional viewing history <a href="#/connections">Back to Connections</a></header>'+
+  viewer.innerHTML='<header class="sample-intro"><strong>Sample recap</strong> · Fictional viewing history <a href="#/sources">Back to Sources</a></header>'+
     page.controls+'<div id="viewer-report">'+page.report+'</div>';
 
   // The sample uses the same markup and range controls as an exported file.
@@ -3411,7 +3567,7 @@ function checklistReport() {
   <h2>${escape(dataset.user)}’s requests</h2><p>${periodOnly ? escape(period()) : "All request dates"} · ${rows.length} items · ${escape(formatBytes(uniqueBytes(rows)))} matched</p></div>
   <p style="margin:12px 0">Check items you’re okay with removing. Sizes reflect current matched files. Requests may share files.</p>
   ${rows.length ? `<table class="selection-table"><thead><tr><th>Remove?</th><th>Request</th><th>Storage</th></tr></thead><tbody>
-    ${rows.map(row => `<tr><td><input type="checkbox" data-mark="${escape(row.id)}" aria-label="Mark ${escape(row.title)} for removal" ${marked.has(row.id) ? "checked" : ""}></td>
+    ${rows.map(row => `<tr><td><input type="checkbox" data-mark="${escape(row.id)}" aria-label="Mark ${escape(row.title)} for removal" ${marked.has(String(row.id)) ? "checked" : ""}></td>
     <td><strong>${escape(row.title)}</strong><small>${escape(fileMeta(row))} · ${escape(row.status)}</small>${statusMarkup(row,true)}<small>Last watched ${watchedDate(matchingPlays(row))}</small><small class="${ageClass(row)}">${escape(requestDateLabel(row))}</small></td><td>${escape(formatBytes(size(row)))}</td></tr>`).join("")}
     </tbody></table>` : "<p>No included requests.</p>"}${storageSummaryFor(rows)}</article>`;
 }
@@ -3667,21 +3823,47 @@ function print() {
   document.title = title;
 }
 
+function showSourceTarget() {
+  if (view!=="connections") return;
+  if (location.hash==="#/restore" && offline) offline.openRestore();
+  else if (location.hash==="#/sources/optional") document.querySelector(".optional-backups")?.scrollIntoView({block:"start"});
+  else if (location.hash==="#/sources/tautulli") document.querySelector('input[data-single-file][data-backup="tautulli"]')?.focus();
+  else if (location.hash==="#/sources/live") $("live-service-settings")?.scrollIntoView({block:"start"});
+}
+
+function offerBranding() {
+  if (view==="overview" && users.plex.length && !branding.configured && !offeredOfflineBranding) {
+    offeredOfflineBranding=true;
+    editBranding();
+  }
+}
+
+async function openImportedRecaps() {
+  dataset=null; query=""; page=0;
+  view="overview";
+  history.replaceState(null,"","#/recaps");
+  await live();
+  offerBranding();
+}
+
 window.addEventListener("hashchange", async () => {
   if (samplePage) { location.reload(); return; }
   if (offline && location.hash==="#/sample") {
     if ($("discard-import").hidden && !$("content").inert) { location.reload(); return; }
     // A same-tab deep link must preserve any active import. The sample link
     // opens a clean tab even in browsers that block scripted popups.
-    history.replaceState(null,"","#/connections");
+    history.replaceState(null,"","#/sources");
     view="connections";
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
     render();
     $("content").querySelector(".sample-recap-link")?.focus();
     return;
   }
-  const next = routeFromUrl();
-  if (next === view) return;
+  const next = ready ? workspaceRoute() : routeFromUrl();
+  if (next === view) {
+    if (ready && next==="connections") { render(); showSourceTarget(); }
+    return;
+  }
   const previous = view;
   view = next;
   query = "";
@@ -3695,17 +3877,14 @@ window.addEventListener("hashchange", async () => {
     $("scope").querySelector("button").disabled=false;
     if (dataset?.storage) dataset=null;
   }
-  if (view === "connections" || view === "history") render();
+  if (["setup","connections","history","activity"].includes(view)) { render(); showSourceTarget(); }
   else if (view === "issues") await loadIssues();
   else if (view === "requests") await loadRanking();
   else {
     render();
     if ($("plex").value && !busy && (!dataset || previous === "requests")) await update();
   }
-  if (offline && view==="overview" && users.plex?.length && !branding.configured && !offeredOfflineBranding) {
-    offeredOfflineBranding=true;
-    editBranding();
-  }
+  offerBranding();
 });
 
 for (const dialog of document.querySelectorAll("dialog")) {
@@ -3750,8 +3929,8 @@ document.addEventListener("click", async event => {
     for (const {sessions} of shortItems()) {
       if (button.dataset.shortItem!==undefined && button.dataset.shortItem!==String(playKey(sessions[0]))) continue;
       for (const row of sessions) {
-        if (restore && shortExclusions.delete(row.id)) excluded.plays.delete(row.id);
-        if (!restore && !excluded.plays.has(row.id)) { excluded.plays.add(row.id); shortExclusions.add(row.id); }
+        if (restore && shortExclusions.has(row.id)) setActivityIncluded(row,true);
+        if (!restore && !excluded.plays.has(row.id)) setActivityIncluded(row,false,true);
       }
     }
     loadComparison(dataset);
@@ -3783,11 +3962,10 @@ document.addEventListener("click", async event => {
     button.disabled = false;
   }
   if (button.dataset.view) {
-    location.hash = "/"+button.dataset.view;
+    location.hash = "/"+(viewPaths[button.dataset.view] || button.dataset.view);
     return;
   }
   const action = button.dataset.action;
-  const type = view === "requests" ? "requests" : "plays";
   if (button.id === "wrapped" || action === "wrapped") editLayout();
   if (action === "checklist") preview("checklist");
   if (action === "print") print();
@@ -3797,18 +3975,16 @@ document.addEventListener("click", async event => {
   if (action === "layout") { $("preview").close(); editLayout(); }
   if (action === "video") await exportVideo(button);
   if (button.id === "close-preview") $("preview").close();
-  if (action === "live") live();
-  if (action === "demo") demo();
+  if (action === "live" && await live()) location.hash="/recaps";
+  if (action === "demo") {
+    view="overview"; history.replaceState(null,"","#/recaps"); await demo();
+  }
   if (action === "prev" || action === "next") {
     page += action === "next" ? 1 : -1;
     render();
   }
   if (action === "include" || action === "exclude") {
-    for (const row of visibleRows(type)) {
-      if(type==="plays") shortExclusions.delete(row.id);
-      if (action === "include") { excluded[type].delete(row.id); if (row.flag) restored.add(row.id); }
-      else excluded[type].add(row.id);
-    }
+    for (const row of visibleRequestRows()) setRequestIncluded(row,action==="include");
     loadComparison(dataset);
     render();
     $("content").querySelector(`[data-action="${action}"]`)?.focus();
@@ -3894,7 +4070,6 @@ window.addEventListener("storage", async event => {
 
 document.addEventListener("change", event => {
   const input = event.target;
-  if (input.id === "all-activity") { allActivity = input.checked; page = 0; render(); }
   if (input.dataset.mediaType) {
     if (input.checked) mediaTypes.add(input.dataset.mediaType); else mediaTypes.delete(input.dataset.mediaType);
     page=0; render();
@@ -3907,16 +4082,16 @@ document.addEventListener("change", event => {
     $("date-filter").focus();
   }
   if (input.dataset.row !== undefined) {
-    const type = view === "requests" ? "requests" : "plays";
-    const row = dataset[type].find(entry => String(entry.id) === input.dataset.row);
-    if(type==="plays") shortExclusions.delete(row.id);
-    if (input.checked) { excluded[type].delete(row.id); if (row.flag) restored.add(row.id); }
-    else excluded[type].add(row.id);
+    const row=dataset.requests.find(entry=>String(entry.id)===input.dataset.row);
+    setRequestIncluded(row,input.checked);
     loadComparison(dataset);
     render();
     [...document.querySelectorAll("[data-row]")].find(entry => entry.dataset.row === input.dataset.row)?.focus();
   }
   if (input.dataset.mark !== undefined) {
+    const row=dataset.requests.find(r=>String(r.id)===input.dataset.mark);
+    if (!row) return;
+    recordReview(reviewKey("mark",row),input.checked ? "mark" : undefined);
     if (input.checked) marked.add(input.dataset.mark);
     else marked.delete(input.dataset.mark);
   }
@@ -3993,20 +4168,19 @@ async function openWorkspace() {
   await loadBranding();
   globalExclusions = new Set(await get("/api/global-exclusions"));
   profiles = await get("/api/profiles");
-  ready = true;
-  if (offline) {
-    view=location.hash ? routeFromUrl() : "connections";
-    if (!location.hash) location.hash="/connections";
-    await live();
-    return;
+  if (!offline) {
+    [sharing,connection,urls] = await Promise.all([get("/api/sharing").catch(()=>({})),get("/api/config"),get("/api/connection-details")]);
   }
-  sharing = await get("/api/sharing").catch(()=>({}));
-  await demo();
-  connection = await get("/api/config");
-  urls = await get("/api/connection-details");
-  if (view === "connections") render();
-  if (connection.tautulli) await live();
-  if (!branding.configured) editBranding();
+  mode="live";
+  view=workspaceRoute();
+  if (view==="setup" && hasSources()) { view="overview"; history.replaceState(null,"","#/recaps"); }
+  if (!location.hash) history.replaceState(null,"","#/"+(viewPaths[view] || view));
+  ready=true;
+  if ((offline && hasSources()) || connection.tautulli) {
+    if (!await live() && !offline) { view="connections"; history.replaceState(null,"","#/sources"); render(); }
+  } else render();
+  showSourceTarget();
+  offerBranding();
 }
 try {
   if (samplePage) await openSampleRecap();
