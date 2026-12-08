@@ -22,6 +22,9 @@ export function showReplayReel(trigger) {
   .replay-player .reel-controls,.replay-player .reel-bottom {display:flex;gap:8px;align-items:center;justify-content:space-between}
   .replay-player .reel-position {font-weight:650;font-variant-numeric:tabular-nums}
   .replay-player button {display:grid;place-items:center;min-width:46px;min-height:46px;border-radius:99px;background:rgba(0,0,0,.4);color:white;border:1px solid rgba(255,255,255,.4);padding:.55rem .9rem;font:600 1rem/1 system-ui,sans-serif;cursor:pointer}
+  .replay-player .reel-actions {display:flex;justify-content:center;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem}
+  .replay-player .reel-actions[hidden],.replay-player .reel-actions:empty {display:none}
+  .replay-player .reel-actions button {font-size:.88rem;background:#211c2b}
   .replay-player button:focus-visible {outline:3px solid white;outline-offset:2px}
   .replay-player button:disabled {opacity:.4;cursor:default}
   .replay-player .reel-copy {flex:1;display:flex;flex-direction:column;justify-content:center;overflow:auto;min-height:0;overflow-wrap:anywhere;padding-block:1rem;touch-action:pan-y pinch-zoom}
@@ -92,12 +95,27 @@ export function showReplayReel(trigger) {
   </style><div class="reel-frame"><div class="reel-bar" aria-hidden="true"></div>
     <div class="reel-controls"><span class="reel-position"></span><button type="button" class="reel-close" aria-label="Close highlight reel">✕</button></div>
     <div class="reel-copy" aria-live="polite" aria-atomic="true"><p class="reel-label"></p><h2></h2><p class="reel-detail"></p><div class="reel-ranks"></div><div class="reel-share"></div></div>
+    <div class="reel-actions" hidden></div>
     <p aria-hidden="true" class="reel-tap-hint">Tap right to continue</p>
     <div class="reel-bottom"><button type="button" class="reel-previous reel-arrow" aria-label="Previous highlight">←</button>
       <button type="button" class="reel-pause">Pause</button><button type="button" class="reel-next" aria-label="Next highlight">→</button></div></div>`;
   const find=selector=>dialog.querySelector(selector);
   const frame=find(".reel-frame"), copy=find(".reel-copy"), previous=find(".reel-previous"), next=find(".reel-next");
   const pause=find(".reel-pause"), bar=find(".reel-bar");
+  const actions = find(".reel-actions");
+  let actionSelected = false;
+  for (const [attribute, label, action] of [["data-reel-pdf","Save recap as PDF","print"], ["data-reel-history","View my history","history"]]) {
+    if (!trigger.hasAttribute(attribute)) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = () => {
+      actionSelected = true;
+      dialog.close();
+      trigger.dispatchEvent(new CustomEvent("recap-reel-action",{bubbles:true,detail:action}));
+    };
+    actions.append(button);
+  }
   for (const slide of slides) bar.append(document.createElement("i"));
   const reduceMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
   let index=0, playing=!reduceMotion.matches && slides.length>1, timer, startedAt, remaining;
@@ -174,6 +192,7 @@ export function showReplayReel(trigger) {
       segment.classList.toggle("seen",n<index || (n===index && (!story || n===slides.length-1)));
       segment.classList.toggle("current",story && n===index && n<slides.length-1);
     });
+    actions.hidden=index!==slides.length-1;
     previous.disabled=index===0;
     next.classList.toggle("reel-arrow",index<slides.length-1);
     find(".reel-tap-hint").hidden=index!==0 || slides.length<=1;
@@ -226,7 +245,7 @@ export function showReplayReel(trigger) {
     document.removeEventListener("visibilitychange",schedule);
     reduceMotion.removeEventListener("change",motionChanged);
     dialog.remove();
-    if (trigger.isConnected) trigger.focus({preventScroll:true});
+    if (trigger.isConnected && !actionSelected) trigger.focus({preventScroll:true});
   }
   dialog.addEventListener("close",cleanup,{once:true});
   document.addEventListener("visibilitychange",schedule);

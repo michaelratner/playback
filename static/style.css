@@ -110,6 +110,9 @@
 .topbar:has(#discard-import:not([hidden])) > div { display:flex; gap:.4rem; flex-wrap:wrap; justify-content:flex-end }
 
 .story-share {width:100%;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.7rem}
+#preview-actions .viewer-history-option {width:100%;padding:.6rem 0}
+#preview-actions .viewer-history-option label {display:inline-flex;align-items:center;gap:.5rem;font-weight:650;cursor:pointer}
+.viewer-history-option small {display:block;margin:.25rem 0 0;color:var(--muted)}
 .story-share summary {cursor:pointer;font-weight:650}
 .story-share p {margin:.65rem 0;max-width:65ch}
 #preview-actions .story-share label {display:block;margin:.6rem 0;font-size:.9rem}
