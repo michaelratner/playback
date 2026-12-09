@@ -1593,6 +1593,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/history.js": ("history.js", "text/javascript"), "/activity.js": ("activity.js", "text/javascript"),
                   "/recap-video.js": ("recap-video.js", "text/javascript"),
                   "/share-card.js": ("share-card.js", "text/javascript"),
+                  "/pdf-download.js": ("pdf-download.js", "text/javascript"), "/report-pdf.js": ("report-pdf.js", "text/javascript"),
                   "/replay-reel.js": ("replay-reel.js", "text/javascript"), "/replay.css": ("replay.css", "text/css"),
                   "/wrapped.css": ("wrapped.css", "text/css")}
         try:
