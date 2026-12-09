@@ -354,7 +354,7 @@
 #preview-body:has(.replay) { background:white; padding:12px clamp(14px,3vw,32px) 32px }
 #preview:has(.replay) { width:min(1120px,calc(100% - 24px)) }
 .recap-overview.replay { padding:clamp(15px,3vw,42px); border-radius:18px; background:radial-gradient(ellipse 60% 180px at 96% -50px,#ffced1 8%,transparent 78%),white }
-html:not(.interactive-report) .replay-contents,html:not(.interactive-report) [data-replay-reel],html:not(.interactive-report) .recap-share-section:not([data-initial-image]),playback-share-card:not(:defined) { display:none }
+html:not(.interactive-report) .replay-contents,html:not(.interactive-report) .report [data-replay-reel],html:not(.interactive-report) .recap-share-section:not([data-initial-image]),playback-share-card:not(:defined) { display:none }
 .share-card-still { display:block; width:min(100%,26rem); height:auto; border-radius:.85rem; }
 .recap-share-section playback-share-card { width:min(100%,26rem); }
 .recap-end-actions { display:flex; flex-wrap:wrap; gap:.6rem; margin:1rem 0 0; padding:.75rem 0; border-top:1px solid var(--rule) }
