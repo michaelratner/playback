@@ -59,7 +59,7 @@ function openHostedRecap() {
       function openReport(action) {
         if (current !== version) return;
         install.reset();
-        // Native PDF headers can include the address. Remove the key before rendering.
+        // Keep the decryption key out of the visible report address.
         history.replaceState({playbackRecapKey:fragment,playbackRecapAction:action}, "", location.href.split("#")[0]);
         document.open();
         document.write(html);
@@ -69,9 +69,9 @@ function openHostedRecap() {
       // Read the cover name only after unlock. The encrypted file stays anonymous.
       const titleTag = /<title>[^<]*<\/title>/i.exec(html);
       if (titleTag) title.textContent = new DOMParser().parseFromString(titleTag[0],"text/html").title || "Your recap";
-      status.textContent = "Choose a timeframe to play, or save the shared report as a PDF.";
+      status.textContent = "Choose a timeframe to play, or download the shared report as a PDF.";
       watch.onclick = () => openReport("play");
-      pdf.onclick = () => openReport("print");
+      pdf.onclick = () => openReport("pdf");
       actions.hidden = false;
       install.offer(fragment).catch(() => {});
     } catch {
@@ -108,7 +108,7 @@ button,input{font:inherit;border-radius:2rem;padding:.7rem 1.2rem;min-height:44p
 </style></head><body><main><h1 id="recap-heading">Your recap</h1>
 <p role="status" id="unlock-status">Open the complete link from the person who shared this recap.</p>
 <div id="recap-actions" hidden><button type="button" id="watch-recap"><span aria-hidden="true">▶</span>Play</button>
-<button type="button" id="save-recap-pdf">Save as PDF</button></div><div id="recap-install"></div>
+<button type="button" id="save-recap-pdf">Download PDF</button></div><div id="recap-install"></div>
 <noscript><p>Enable JavaScript to open this recap in your browser.</p></noscript></main>
 <script type="application/octet-stream" id="sealed-recap" data-iv="${recapBase64(iv)}">${recapBase64(new Uint8Array(ciphertext))}</scr${"ipt"}>
 <script nonce="${viewerNonce}">${recapHomeScreen.toString()}
