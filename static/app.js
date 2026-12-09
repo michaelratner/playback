@@ -204,6 +204,8 @@ if (!samplePage) bindReportFormat(document,format=>{
   try { localStorage.setItem(formatKey,format); } catch {}
   if (view==="overview" && dataset) render();
   if ($("preview").open && previewType==="wrapped") {
+    viewerSharingRevision++;
+    clearHostedRecapResult();
     resetVideo();
     $("video-output")?.replaceChildren();
     $("story-result")?.replaceChildren();
@@ -688,14 +690,14 @@ async function live() {
   }
 }
 
-async function update(refreshHistory = false) {
+async function update(refreshHistory = false, range = null) {
   const storage = view === "requests";
   const requester = storage && ranking?.find(row => String(row.id) === $("storage-user").value);
   if (storage && !requester) return;
-  const start = $("start").value, end = $("end").value;
+  const start = range?.start ?? $("start").value, end = range?.end ?? $("end").value;
   if (!storage && (!start || !end || start>end)) return tell("Choose a valid date range.");
   const version = ++reportVersion;
-  const selection = {rangePreset:$("preset").value, plex: $("plex").value, seerr: mode === "live" ? $("seerr").value : "", start, end};
+  const selection = {rangePreset:range?.rangePreset ?? $("preset").value, plex: $("plex").value, seerr: mode === "live" ? $("seerr").value : "", start, end};
   if (storage) {
     const plexUser = mode === "live" && users.plex.find(row => requester.plexId != null
       ? String(row.id) === String(requester.plexId)
@@ -740,12 +742,18 @@ async function update(refreshHistory = false) {
       $("end").value=selection.end;
     }
     dataset = {storage, ...result, ...selection, rangeFloor, user, mode};
-    loadComparison(dataset);
+    const report=dataset, comparison=loadComparison(report);
     query = "";
     page = 0;
     tell(mode === "live" && !selection.seerr && users.seerr.length ? "Choose a Seerr requester to load request storage." : "");
+    if (range) return comparison.then(()=>report);
   } catch (error) {
     if (version !== reportVersion) return;
+    if (range && dataset) {
+      $("plex").value=dataset.plex;
+      matchRequester();
+      if (mode==="live") $("seerr").value=dataset.seerr;
+    }
     tell(error.message + (dataset ? " The last loaded report is still shown." : ""));
   } finally {
     if (version !== reportVersion) return;
@@ -1593,8 +1601,9 @@ async function loadComparison(report) {
     showReportPosters(report,source);
   } catch { if(version!==comparisonVersion) return; report.comparison = {error:true}; }
   if (dataset === report && view === "overview" && !busy) render();
-  if (dataset === report && $("preview").open && previewType === "wrapped") {
+  if (dataset === report && $("preview").open && previewType === "wrapped" && previewViewerReady()) {
     $("preview-body").innerHTML = previewWrappedReport();
+    $("preview-share").disabled=false;
     for (const button of $("preview-actions").querySelectorAll('[data-action="print"],[data-action="viewer-html"],[data-action="host-recap"]')) button.disabled=false;
   }
 }
@@ -3139,7 +3148,7 @@ function viewerSnapshot(source,includeHistory=false) {
   return {historyRows:includeHistory ? selectedViewerHistory() : undefined,
     dataset:{user:dataset.user,mode:dataset.mode,requestsAvailable:dataset.requestsAvailable,plex:dataset.plex==="all" ? "all" : dataset.plex ? "self" : "",
     historyUpdated:!!dataset.historyUpdated,rangePreset:dataset.rangePreset,rangeFloor,firstStream,start:dataset.start,end:dataset.end,plays,requests,requestEpisodeCatalog,watchSeriesKeys},
-    branding:{serverName:branding.serverName,reportName:branding.reportName},format:reportFormat,completion,comparisonOptions,layout:layout.filter(row=>row.enabled),offline:!!offline,asOf:dateKey(today),
+    branding:{serverName:branding.serverName,reportName:branding.reportName},format:reportFormat,paper:$("paper")?.value==="auto" ? "auto" : "letter",completion,comparisonOptions,layout:layout.filter(row=>row.enabled),offline:!!offline,asOf:dateKey(today),
     comparisons:source && viewerComparisonDays(dataset,source,enabled.has("popular"),rangeFloor,dateKey(today),enabled.has("metrics") && dataset.plex!=="all",enabled)};
 }
 
@@ -3167,6 +3176,12 @@ function saveRecipientCopy(form,scriptText,snapshot) {
 
 function setupViewerRanges(snapshot,scriptText=document.currentScript.textContent) {
   const form=document.getElementById("viewer-range");
+  const launchAction=history.state?.playbackRecapAction;
+  if (launchAction==="print" || launchAction==="play") {
+    const state={...history.state};
+    delete state.playbackRecapAction;
+    history.replaceState(state,"");
+  }
   if (form.dataset?.start) {
     Object.assign(dataset,{start:form.dataset.start,end:form.dataset.end,rangePreset:form.dataset.preset});
     reportFormat=form.dataset.format;
@@ -3187,6 +3202,8 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
   const floor=dataset.rangeFloor;
   const first=dataset.firstStream;
   const report=document.getElementById("viewer-report");
+  // At the shared dates use the same fully rendered report the admin approved.
+  const published={start:dataset.start,end:dataset.end,all:dataset.rangePreset==="all",format:reportFormat,article:report.firstElementChild};
   bindRecapEndActions(report,()=>window.print(),()=>snapshot.historyRows);
   const intro=document.getElementById("viewer-start-panel");
   const openButton=document.getElementById("viewer-open-recap");
@@ -3197,7 +3214,7 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
   report.hidden=true;
   intro.hidden=false;
   notice.hidden=true;
-  openButton.textContent="View my recap";
+  openButton.textContent=launchAction==="play" ? "Play this timeframe" : "View my recap";
   form.classList.add("choosing-period");
   picker.open=true;
   preset.value="365";
@@ -3243,7 +3260,12 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
   }
   function drawReport() {
     dataset.comparison=rangedComparison(snapshot.comparisons,dataset.start,dataset.end,dataset.rangePreset==="all");
-    report.innerHTML=wrappedReport(true,false,Array.isArray(snapshot.historyRows));
+    if (published.article && published.start===dataset.start && published.end===dataset.end &&
+        published.format===reportFormat && published.all===(dataset.rangePreset==="all")) {
+      report.replaceChildren(published.article);
+    } else {
+      report.innerHTML=wrappedReport(true,false,Array.isArray(snapshot.historyRows));
+    }
   }
   bindReportFormat(form,format=>{
     reportFormat=format;
@@ -3266,6 +3288,7 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
     }
     notice.hidden=true;
     Object.assign(dataset,{start:start.value,end:end.value,rangePreset:preset.value});
+    const startStory=choosing && launchAction==="play";
     drawReport();
     choosing=false;
     intro.hidden=true;
@@ -3277,6 +3300,7 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
       picker.open=false;
       picker.querySelector("summary").focus();
     }
+    if (startStory) report.querySelector("[data-replay-reel]")?.click();
   }
   keepRange.addEventListener("click",()=>refresh(true));
   useFirst.addEventListener("click",()=>{
@@ -3320,6 +3344,16 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
   });
   form.addEventListener("submit",event=>{event.preventDefault(); refresh();});
   form.hidden=false;
+  if (launchAction==="print") {
+    // The separate cover action prints exactly the exported range, including a
+    // personal range clipped to the recipient's first stream.
+    preset.value=dataset.rangePreset;
+    if (!preset.value) preset.value="custom";
+    start.value=dataset.start;
+    end.value=dataset.end;
+    refresh(true);
+    if (!choosing) window.print();
+  }
 }
 
 function viewerScript(snapshot) {
@@ -3414,7 +3448,7 @@ h2,h3,p{margin:.4em 0}p,small{color:#655a73}.report-cover p{color:#eee4ff}.metri
 .podium,.selected-rank{color:#684891;font-weight:700}.no-history,.partial-red,.old-date{color:#a12e32}.partial-yellow,.aging-date{color:#815700}
 .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{padding:.55rem;text-align:left;vertical-align:top;border-bottom:1px solid #e3ddec}.report{overflow-wrap:anywhere}
 @media(max-width:540px){td,th{padding:.4rem .25rem}.rank li{grid-template-columns:auto minmax(0,1fr)}.rank li span:last-child{grid-column:2}.report-cover{padding:24px 16px}}
-@media print{@page{size:letter portrait;margin:14mm}body,.report{background:white}main{padding:0}nav{display:none}tr,.metric{break-inside:avoid}}
+@media print{${recapPaperRule(snapshot.paper)}html{color-scheme:light}body,.report{background:white}main{padding:0}nav,dialog,#viewer-range{display:none!important}.report .table-wrap{overflow:visible}.report thead{display:table-header-group}.report h3{break-after:avoid}.report .metrics,tr,.metric{break-inside:avoid}}
 @media (prefers-reduced-motion:no-preference) {
   .chart-entered i { transform-origin:left; animation:grow-chart .7s ease-out both }
   @keyframes grow-chart { from { transform:scaleX(0) } to { transform:scaleX(1) } }
@@ -3475,7 +3509,7 @@ ${formatPicker(snapshot.format)}
 <select id="viewer-year" aria-label="Calendar year">${yearChoices.map(y=>`<option value="${escape(y)}">${escape(y)}</option>`).join("")}</select></div>
 <div id="viewer-months" role="group" aria-label="Calendar period">${["Full year",...monthNames].map((name,i)=>`<button type="button" data-month="${i}" aria-pressed="false">${escape(name)}</button>`).join("")}</div>
 <output id="viewer-range-status" class="sr-only" aria-live="polite"></output>
-<div class="viewer-export-actions" role="group" aria-label="Export your recap"><button type="button" id="viewer-print">Print / Save PDF</button>
+<div class="viewer-export-actions" role="group" aria-label="Export your recap"><button type="button" id="viewer-print">Save as PDF</button>
 <button type="button" id="viewer-download" aria-describedby="viewer-copy-info">Download offline copy</button>
 <small id="viewer-copy-info">The HTML copy includes all dates available in this recap.</small></div>
 <output id="viewer-export-status" role="status"></output>
@@ -3679,9 +3713,16 @@ async function prepareHostedRecap(button) {
 }
 
 $("preview").addEventListener("close",clearHostedRecapResult);
+$("preview-actions").addEventListener("change",event=>{
+  if (event.target.id==="paper" || event.target.id==="poster-coverage") {
+    viewerSharingRevision++;
+    clearHostedRecapResult();
+  }
+});
 
 async function prepareStoryLink(button) {
   const result=$("story-result"), field=$("story-viewer-url");
+  const revision=viewerSharingRevision;
   result.replaceChildren();
   if (!field.reportValidity()) return;
   const reel=$("preview-body").querySelector("[data-replay-reel]");
@@ -3704,7 +3745,7 @@ async function prepareStoryLink(button) {
       result.textContent="Open the downloaded link maker in your browser to copy the link.";
     } else {
       const link=await createStoryLink(url.href,slides,format);
-      if (!result.isConnected || !$("preview").open || field.value.trim()!==address || reportFormat!==format) return;
+      if (!result.isConnected || !$("preview").open || field.value.trim()!==address || reportFormat!==format || revision!==viewerSharingRevision) return;
       const input=document.createElement("input"), copy=document.createElement("button");
       input.type="text"; input.readOnly=true; input.value=link; input.setAttribute("aria-label","Complete private story link");
       copy.type="button"; copy.className="secondary"; copy.textContent="Copy link";
@@ -3759,6 +3800,92 @@ async function exportVideo(button) {
   finally { button.disabled=false; }
 }
 
+// The comparison range belongs to the open preview. A newer viewer's
+// clipped dates must not become the starting point for the next viewer.
+let previewSession=null;
+function previewViewerReady() {
+  return previewSession?.ready && dataset?.plex===$("preview-viewer").value;
+}
+function setPreviewViewerControls(value,message="") {
+  const picker=$("preview-viewer");
+  picker.value=value;
+  $("preview-previous").disabled=picker.selectedIndex<=0;
+  $("preview-next").disabled=picker.selectedIndex<0 || picker.selectedIndex+1>=picker.options.length;
+  $("preview-share").disabled=!previewViewerReady() || !dataset.comparison;
+  $("preview-viewer-status").textContent=message;
+  $("preview-viewer-status").hidden=!message;
+}
+function previewDateNote() {
+  const {range}=previewSession;
+  return dataset.start>range.start
+    ? "First stream "+day(dataset.rangeFloor)+" · Showing "+day(dataset.start)+" – "+day(dataset.end)
+    : "";
+}
+function initPreviewViewer(type) {
+  $("preview-viewers").hidden=type!=="wrapped";
+  $("preview-share").hidden=type!=="wrapped";
+  $("preview-viewer-status").hidden=true;
+  $("preview-body").inert=false;
+  $("preview-body").removeAttribute("aria-busy");
+  if (type!=="wrapped") {previewSession=null;return;}
+  const {rangePreset,start,end}=dataset;
+  const dates=presetDates(rangePreset,today,historyOrigin) || {start,end};
+  previewSession={range:{rangePreset,...dates},ready:true,serial:0};
+  $("preview-viewer").replaceChildren(...Array.from($("plex").options,o=>new Option(o.text,o.value)));
+  setPreviewViewerControls(dataset.plex,previewDateNote());
+}
+async function switchPreviewViewer(id) {
+  const session=previewSession, picker=$("preview-viewer");
+  if (!session || !$("preview").open || !Array.from(picker.options).some(o=>o.value===id)) return;
+  const serial=++session.serial;
+  if (session.ready) {
+    session.paper=$("paper")?.value;
+    session.posters=$("poster-coverage")?.value;
+    session.folder=$("recap-folder-url")?.value;
+  }
+  session.ready=false;
+  viewerSharingRevision++;
+  resetVideo();
+  clearHostedRecapResult();
+  $("video-output")?.remove();
+  $("preview-actions").replaceChildren();
+  const body=$("preview-body");
+  body.inert=true;
+  body.setAttribute("aria-busy","true");
+  $("plex").value=id;
+  matchRequester();
+  const name=$("plex").selectedOptions[0].textContent;
+  setPreviewViewerControls(id,"Loading "+name+"’s recap…");
+  const report=await update(false,session.range);
+  if (!$("preview").open || previewSession!==session || serial!==session.serial) return;
+  body.inert=false;
+  body.removeAttribute("aria-busy");
+  if (!report || dataset!==report || report.plex!==id || session.range.end<report.rangeFloor) {
+    body.replaceChildren();
+    const message=report && session.range.end<report.rangeFloor
+      ? name+"’s first stream was on "+day(report.rangeFloor)+", after the selected period."
+      : "Couldn’t load "+name+"’s recap. Choose another viewer or try again.";
+    setPreviewViewerControls(id,message);
+    return;
+  }
+  session.ready=true;
+  preview("wrapped");
+  if (session.folder && $("recap-folder-url")) $("recap-folder-url").value=session.folder;
+  if (session.paper) $("paper").value=session.paper;
+  if (session.posters && $("poster-coverage")) $("poster-coverage").value=session.posters;
+  setPreviewViewerControls(id,previewDateNote());
+}
+$("preview-viewer").addEventListener("change",event=>switchPreviewViewer(event.target.value));
+for (const [id,step] of [["preview-previous",-1],["preview-next",1]]) {
+  $(id).addEventListener("click",()=>{
+    const picker=$("preview-viewer"), option=picker.options[picker.selectedIndex+step];
+    if (option) switchPreviewViewer(option.value);
+  });
+}
+$("preview").addEventListener("close",()=>{
+  // A close event can arrive after the same dialog has already been reopened.
+  if (!$("preview").open) {previewSession=null; viewerSharingRevision++;}
+});
 function previewWrappedReport() {
   return wrappedReport(false,false,$("include-viewer-history")?.checked===true);
 }
@@ -3771,6 +3898,7 @@ function preview(type) {
   clearHostedRecapResult();
   $("video-output")?.remove();
   previewType = type;
+  if (!$("preview").open) initPreviewViewer(type);
   $("preview-heading").textContent = type === "wrapped" ? branding.reportName+" preview" : "Storage checklist";
   $("preview-body").innerHTML = type === "wrapped" ? wrappedReport(false,false,false) : checklistReport();
   $("preview-actions").innerHTML = '<button class="primary" data-action="print">Print / Save as PDF</button>';
@@ -3794,15 +3922,15 @@ function preview(type) {
     }
     actions.insertAdjacentHTML("beforeend",'<button class="secondary" data-action="viewer-html">Download all-time viewer webpage (.html)</button>');
     actions.querySelector('[data-action="viewer-html"]').disabled=!dataset.comparison;
-    actions.insertAdjacentHTML("beforeend",`<details id="host-recap" class="story-share"><summary>Host the full recap on my website</summary>
-      <p>${dataset.plex==="all" ? "This recap includes combined activity for all eligible viewers." : "This recap includes the selected report sections for "+escape(dataset.user)+"."} Recipients can change dates and save a copy. Anyone with the complete link can open or forward it.</p>
+    actions.insertAdjacentHTML("beforeend",`<details open id="host-recap" class="story-share"><summary>Share full recap</summary>
+      <p>${dataset.plex==="all" ? "Share the combined report for all eligible viewers." : "Share "+escape(dataset.user)+"’s report."} Recipients can play the recap or save the full report as a PDF. Place the encrypted file on your website, then send its link. Anyone with the complete link can open it.</p>
       <label>Folder on your website<input type="url" id="recap-folder-url" required placeholder="https://your-site.example/recaps/" spellcheck="false"></label>
-      <button type="button" class="secondary" data-action="host-recap">Prepare website file and link</button>
+      <button type="button" class="primary" data-action="host-recap">Prepare website file and link</button>
       <div id="host-recap-result" aria-live="polite"></div></details>`);
     actions.querySelector('[data-action="host-recap"]').disabled=!dataset.comparison;
     $("recap-folder-url").addEventListener("input",clearHostedRecapResult);
-    actions.insertAdjacentHTML("beforeend",`<details class="story-share"><summary>Share story by link</summary>
-      <p>The complete link contains the slides for this period. Anyone who receives or is forwarded the link can open it. Recipients need access to the hosted viewer. A created link cannot be revoked.</p>
+    actions.insertAdjacentHTML("beforeend",`<details class="story-share"><summary>Share highlights only</summary>
+      <p>This link carries the highlight slides for the selected period and a printable summary of those slides. Anyone with the link can open or forward it. Use Share full recap above for the complete report PDF.</p>
       <label>Hosted story viewer URL<input type="url" id="story-viewer-url" required placeholder="https://your-site.example/story.html" value="${escape(suggestedStoryViewerAddress())}"></label>
       <button type="button" class="secondary" data-action="story-link">${globalThis.crypto?.subtle ? "Create story link" : "Download local link maker"}</button>
       <div id="story-result" aria-live="polite"></div></details>`);
@@ -3811,14 +3939,18 @@ function preview(type) {
     actions.insertAdjacentHTML("beforeend",supported ? '<button class="secondary" data-action="video">Create highlight video</button>' : '<small>For animated video export, open this page in a browser that supports canvas recording.</small>');
     actions.insertAdjacentHTML("afterend",'<div id="video-output"></div>');
   }
-  $("preview").showModal();
+  if (!$("preview").open) $("preview").showModal();
+}
+
+function recapPaperRule(paper) {
+  return "@page { size: "+(paper==="auto" ? "auto" : "letter portrait")+"; margin: 14mm; }";
 }
 
 function print() {
   $("print").innerHTML = previewType === "wrapped" ? wrappedReport() : checklistReport();
   const title = document.title;
   document.title = dataset.user + (previewType === "wrapped" ? " - "+branding.reportName+" - "+(reportFormat==="wrapped" ? "Wrapped" : "Replay") : " - Request checklist");
-  $("paper-size").textContent="@page { size: "+($("paper").value==="letter" ? "letter portrait" : "auto")+"; }";
+  $("paper-size").textContent=recapPaperRule($("paper").value);
   window.print();
   document.title = title;
 }
@@ -3970,6 +4102,14 @@ document.addEventListener("click", async event => {
   if (action === "checklist") preview("checklist");
   if (action === "print") print();
   if (action === "viewer-html") downloadViewerPage(event.target.closest("button"));
+  if (action === "share-full") {
+    const panel=$("host-recap");
+    if (panel) {
+      panel.open=true;
+      panel.scrollIntoView({block:"center"});
+      $("recap-folder-url").focus({preventScroll:true});
+    }
+  }
   if (action === "host-recap") await prepareHostedRecap(button);
   if (action === "story-link") await prepareStoryLink(button);
   if (action === "layout") { $("preview").close(); editLayout(); }

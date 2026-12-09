@@ -108,7 +108,7 @@ export function showReplayReel(trigger) {
     if (!trigger.hasAttribute(attribute)) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = label;
+    button.textContent = action === "print" && trigger.dataset.reelPdf === "highlights" ? "Save highlights as PDF" : label;
     button.onclick = () => {
       actionSelected = true;
       dialog.close();

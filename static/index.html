@@ -84,7 +84,21 @@
 <dialog id="layout-dialog" aria-labelledby="layout-heading"><div class="dialog-head"><h2 id="layout-heading">Build your recap</h2><button class="ghost" id="layout-close" aria-label="Close report options">✕</button></div>
 <form id="report-layout"><div id="layout-format"></div><p>Choose sections for the PDF or viewer webpage and set their order. Leave an item limit blank to include everything.</p><div id="layout-rows"></div>
 <div class="dialog-actions"><button class="primary">Preview report</button></div></form></dialog>
-<dialog id="preview" aria-labelledby="preview-heading"><div class="dialog-head"><h2 id="preview-heading"></h2><button class="ghost" id="close-preview" aria-label="Close preview">✕</button></div><div id="preview-body"></div><div class="dialog-actions" id="preview-actions"></div></dialog>
+<dialog id="preview" aria-labelledby="preview-heading">
+  <header class="dialog-head preview-header"><h2 id="preview-heading"></h2>
+    <button type="button" class="secondary" data-action="share-full" id="preview-share" hidden>Share full recap</button>
+    <button type="button" class="ghost" id="close-preview" aria-label="Close preview">✕</button>
+    <div id="preview-viewers" hidden>
+      <label for="preview-viewer">Preview viewer</label>
+      <div class="preview-viewer-controls"><button type="button" class="ghost" id="preview-previous" aria-label="Previous viewer" title="Previous viewer">&#x2039;</button>
+        <select id="preview-viewer"></select>
+        <button type="button" class="ghost" id="preview-next" aria-label="Next viewer" title="Next viewer">&#x203A;</button>
+      </div>
+    </div>
+    <p id="preview-viewer-status" role="status" hidden></p>
+  </header>
+  <div id="preview-body"></div><div class="dialog-actions" id="preview-actions"></div>
+</dialog>
 <dialog id="metric-dialog" aria-labelledby="metric-heading"><div class="dialog-head"><h2 id="metric-heading"></h2><button id="metric-close" class="ghost" aria-label="Close metric details">✕</button></div><div id="metric-body"></div></dialog>
 <aside id="notice-feed" aria-label="Recent visibility changes" aria-live="polite"></aside>
 </body>
