@@ -111,7 +111,7 @@ export function recapHomeScreen() {
     add.type = "button";
     add.textContent = "Add to Home Screen";
     help.setAttribute("role","status");
-    help.textContent = "Save your private link on this device to watch fullscreen.";
+    help.textContent = "Optional for fullscreen viewing.";
     add.onclick = async () => {
       // Keep the current tab usable if its storage is disabled or cleared.
       const stateKey = fragment.startsWith("#s1.") ? "playbackStoryFragment" : "playbackRecapKey";

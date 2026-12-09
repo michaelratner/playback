@@ -16,9 +16,10 @@ body {margin:0;min-height:100vh;min-height:100dvh;display:grid;place-content:cen
 main {position:relative;isolation:isolate;overflow:hidden;width:min(32rem,calc(100vw - 2rem));padding:clamp(1.8rem,6vw,3.1rem);border-radius:1.4rem;border:1px solid #4e455b;background:radial-gradient(ellipse at 100% 0%,#49335e 0%,#211a29 63%);box-shadow:0 .7rem 6rem #0005}
 main p {margin:0;color:#e0d8e6}
 main h1 {margin:.3em 0;font-size:clamp(2.1rem,7vw,4rem);line-height:1;letter-spacing:-.05em;overflow-wrap:anywhere}
-#recap-install button,#recap-install input {margin:.65rem .35rem 0 0;border:1px solid #796c89;border-radius:3rem;background:#322c3e;color:white;padding:.8rem 1.3rem;font:inherit}
-#recap-install button {cursor:pointer}
-#recap-install p {margin-top:.65rem}
+#recap-install:not(:empty) {margin-top:1.35rem;border-top:1px solid #54465d;padding-top:.75rem}
+#recap-install input {max-width:100%;border:1px solid #796c89;border-radius:3rem;background:#322c3e;color:white;padding:.75rem 1rem;font:inherit}
+#recap-install button {min-height:44px;padding:.45rem 0;background:transparent;border:0;color:#e3d8f4;font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+#recap-install p {margin-top:.15rem;font-size:.875rem}
 #story-print {display:none}
 @media print {
   @page {margin:.65in}
@@ -31,7 +32,8 @@ main h1 {margin:.3em 0;font-size:clamp(2.1rem,7vw,4rem);line-height:1;letter-spa
   #story-print section {break-inside:avoid;border-top:1px solid #cecbd1;padding:.7rem 0}
 }
 #play {margin-top:1.5rem;border:0;border-radius:3rem;padding:.9rem 1.6rem;background:#daff7c;color:#212214;font:720 1rem/1.2 system-ui,sans-serif;cursor:pointer}
-#play:focus-visible {outline:3px solid #fff;outline-offset:3px}
+#play span {margin-right:.45rem}
+main button:focus-visible {outline:3px solid #fff;outline-offset:3px}
 [hidden] {display:none!important}
 </style>
 </head>
@@ -40,7 +42,7 @@ main h1 {margin:.3em 0;font-size:clamp(2.1rem,7vw,4rem);line-height:1;letter-spa
 <p id="brand">Playback</p>
 <h1 id="heading">Shared story</h1>
 <p id="status" role="status">Open the complete link from the person who shared the story.</p>
-<button id="play" type="button" data-reel-pdf hidden>Watch now</button>
+<button id="play" type="button" data-reel-pdf="highlights" hidden><span aria-hidden="true">▶</span>Play</button>
 <div id="recap-install"></div>
 <noscript><p>Enable JavaScript to read the encrypted story on this device.</p></noscript>
 </main>
@@ -129,8 +131,7 @@ async function loadSharedStory() {
     play.dataset.reelFormat = format;
     preparePrint(slides);
     play.hidden = false;
-    const offered = await install.offer(fragment).catch(() => false);
-    if (!offered && current === version) showReplayReel(play);
+    install.offer(fragment).catch(() => {});
   } catch (error) {
     if (current === version) statusText.textContent = error.message;
   }
