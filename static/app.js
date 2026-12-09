@@ -1,3 +1,5 @@
+import {createPlaybackPdfCanvas, downloadPlaybackPdf} from "./pdf-download.js";
+import {renderReportPdf} from "./report-pdf.js";
 import {recordingFormat, recordRecap} from "./recap-video.js";
 import {showReplayReel} from "./replay-reel.js";
 import {createStoryLink,localStoryLinkMaker,playbackTabIcon} from "./story-link.js";
@@ -1334,7 +1336,7 @@ function enableReportInteractions() {
     const reel = event.target.closest("[data-replay-reel]");
     if (reel) {
       const report=reel.closest("article.report");
-      reel.toggleAttribute("data-reel-pdf",!!report?.querySelector('[data-recap-action="print"]'));
+      reel.toggleAttribute("data-reel-pdf",!!report?.querySelector('[data-recap-action="pdf"]'));
       reel.toggleAttribute("data-reel-history",!!report?.querySelector('[data-recap-action="history"]'));
       showReplayReel(reel);
       return;
@@ -1522,28 +1524,30 @@ function posterCandidates(report, source, snapshot, exportCoverage) {
   }
   return result;
 }
-let posterView=0;
+let posterView=0, pendingPreviewPosters=Promise.resolve();
 function showReportPosters(report,source) {
   const version=++posterView;
   let style=document.getElementById("recap-posters");
-  if (report.mode!=="live" || (offline && !globalThis.playbackArtwork.enabled)) { if (style) style.textContent=""; return; }
+  if (report.mode!=="demo" && (report.mode!=="live" || (offline && !globalThis.playbackArtwork.enabled))) { if (style) style.textContent=""; return; }
   if (!style) {
     style=document.createElement("style"); style.id="recap-posters"; document.head.append(style);
   }
+  if (report.mode==="demo") { style.textContent=demoPosterStyles(posterVariable); return; }
   const candidates=posterCandidates(report,source,null);
   if (offline) {
     style.textContent=":root{}";
     const rule=style.sheet.cssRules[0];
-    for (const [name,item] of candidates) globalThis.playbackArtwork.lookup(item).then(image=>{
+    pendingPreviewPosters=Promise.allSettled([...candidates].map(([name,item])=>globalThis.playbackArtwork.lookup(item).then(image=>{
       if (image && version===posterView && dataset===report && globalThis.playbackArtwork.enabled)
         rule.style.setProperty(name,`url('${image.data}')`);
-    });
+    })));
     return;
   }
   const rules=[...candidates].map(([name,url])=>`${name}:url('${url}')`);
   style.textContent=":root{"+rules.join(";")+"}";
 }
 async function embeddedPosterCss(report,source,snapshot,coverage,onProgress,stillOpen) {
+  if (report.mode==="demo") return demoPosterStyles(posterVariable);
   if (report.mode!=="live" || (offline && !globalThis.playbackArtwork.enabled)) return "";
   const queue=[...posterCandidates(report,source,snapshot,coverage)];
   if (!queue.length) return "";
@@ -1604,7 +1608,7 @@ async function loadComparison(report) {
   if (dataset === report && $("preview").open && previewType === "wrapped" && previewViewerReady()) {
     $("preview-body").innerHTML = previewWrappedReport();
     $("preview-share").disabled=false;
-    for (const button of $("preview-actions").querySelectorAll('[data-action="print"],[data-action="viewer-html"],[data-action="host-recap"]')) button.disabled=false;
+    for (const button of $("preview-actions").querySelectorAll('[data-action="pdf"],[data-action="print"],[data-action="viewer-html"],[data-action="host-recap"]')) button.disabled=false;
   }
 }
 
@@ -2800,7 +2804,7 @@ function wrappedReport(standalone=false,embedImage=false,allowHistory=null) {
   return `<article class="report replay${reportFormat==="wrapped" ? " wrapped-format" : ""}">${recapCover(data,false,card)}${nav}
     ${parts.map(p=>`<section class="recap-section" ${standalone ? 'id="'+p.id+'"' : ""} aria-label="${escape(p.label)}">${p.body}</section>`).join("")}${shareCardFooter(card,embedImage)}
     ${allowHistory===null ? "" : `<footer class="recap-end-actions" aria-label="Recap actions">
-      <button type="button" data-recap-action="print">Save recap as PDF</button>
+      <button type="button" data-recap-action="pdf">Download recap PDF</button>
       ${allowHistory ? '<button type="button" data-recap-action="history" aria-haspopup="dialog">View my history</button>' : ""}</footer>`}</article>`;
 }
 
@@ -2828,7 +2832,7 @@ function openRecapHistory(trigger,rows) {
 
 function bindRecapEndActions(host,savePdf,getHistory) {
   function activate(action,trigger) {
-    if (action==="print") savePdf();
+    if (action==="pdf") savePdf();
     if (action==="history") {
       const rows=getHistory();
       if (Array.isArray(rows)) openRecapHistory(trigger,rows);
@@ -3177,7 +3181,7 @@ function saveRecipientCopy(form,scriptText,snapshot) {
 function setupViewerRanges(snapshot,scriptText=document.currentScript.textContent) {
   const form=document.getElementById("viewer-range");
   const launchAction=history.state?.playbackRecapAction;
-  if (launchAction==="print" || launchAction==="play") {
+  if (["pdf","print","play"].includes(launchAction)) {
     const state={...history.state};
     delete state.playbackRecapAction;
     history.replaceState(state,"");
@@ -3186,13 +3190,29 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
     Object.assign(dataset,{start:form.dataset.start,end:form.dataset.end,rangePreset:form.dataset.preset});
     reportFormat=form.dataset.format;
   }
-  document.getElementById("viewer-print").addEventListener("click",()=>window.print());
+  const pdfButton=document.getElementById("viewer-pdf");
+  async function savePdf() {
+    const article=report.firstElementChild;
+    if (!article || pdfButton.disabled) return;
+    const status=document.getElementById("viewer-export-status");
+    status.textContent="Preparing your PDF…";
+    try {
+      const options={format:reportFormat,viewer:dataset.user,brand:branding.reportName,period:period()};
+      const filename=[dataset.user,branding.reportName,dataset.start+" to "+dataset.end].join(" - ");
+      const file=await downloadPlaybackPdf(filename, async addPage=>{
+        await renderReportPdf(article,addPage,options);
+        return article===report.firstElementChild;
+      },pdfButton);
+      status.textContent=file ? "Your PDF is ready." : "";
+    } catch { status.textContent="Could not create your PDF. Please try again."; }
+  }
+  pdfButton.addEventListener("click",savePdf);
   document.getElementById("viewer-download").addEventListener("click",()=>{
     const status=document.getElementById("viewer-export-status");
     try {
       saveRecipientCopy(form,scriptText,snapshot);
       status.textContent="Offline copy prepared for download.";
-    } catch { status.textContent="Could not save the offline copy. Try again or use Print / Save PDF."; }
+    } catch { status.textContent="Could not save the offline copy. Try again or choose Download PDF."; }
   });
   const {preset,start,end}=form.elements;
   const year=document.getElementById("viewer-year");
@@ -3204,7 +3224,7 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
   const report=document.getElementById("viewer-report");
   // At the shared dates use the same fully rendered report the admin approved.
   const published={start:dataset.start,end:dataset.end,all:dataset.rangePreset==="all",format:reportFormat,article:report.firstElementChild};
-  bindRecapEndActions(report,()=>window.print(),()=>snapshot.historyRows);
+  bindRecapEndActions(report,savePdf,()=>snapshot.historyRows);
   const intro=document.getElementById("viewer-start-panel");
   const openButton=document.getElementById("viewer-open-recap");
   const notice=document.getElementById("viewer-first-notice");
@@ -3344,21 +3364,20 @@ function setupViewerRanges(snapshot,scriptText=document.currentScript.textConten
   });
   form.addEventListener("submit",event=>{event.preventDefault(); refresh();});
   form.hidden=false;
-  if (launchAction==="print") {
-    // The separate cover action prints exactly the exported range, including a
-    // personal range clipped to the recipient's first stream.
+  if (launchAction==="pdf" || launchAction==="print") {
+    // The cover downloads the range the sender selected.
     preset.value=dataset.rangePreset;
     if (!preset.value) preset.value="custom";
     start.value=dataset.start;
     end.value=dataset.end;
     refresh(true);
-    if (!choosing) window.print();
+    if (!choosing) savePdf();
   }
 }
 
 function viewerScript(snapshot) {
   // Only bundle report renderers. Service clients, admin state and settings storage stay in the app.
-  const shared={playbackTabIcon,posterVariable,posterMarkup,escape,dateKey,day,formatBytes,daysAndHours,hours,coverWatchTime,monthsAgo,presetDates,clipReportDates,setPickerBounds,threshold,
+  const shared={createPlaybackPdfCanvas,downloadPlaybackPdf,renderReportPdf,playbackTabIcon,posterVariable,posterMarkup,escape,dateKey,day,formatBytes,daysAndHours,hours,coverWatchTime,monthsAgo,presetDates,clipReportDates,setPickerBounds,threshold,
     mediaIdentity,playKey,viewing,uniqueBytes,size,stats,creditedEpisodeTitles,playbackLast,sharedFileCoverage,episodeCredits,rangedFileCredits,episodeCounts,episodeNumberKey,watchedEpisodeKey,episodeTotals,episodePlaybackTime,episodeSummaryLine,regularCatalogEpisode,countLabel,hourLabel,requestTile,requestBreakdown,metricIcon,metricRank,rangedRequestStorage,rank,period,watchDuration,requestEstimate,
     recapCover,posterShelf,topTitlesShelf,wrappedMetrics,episodeSummary,watchedSeriesCatalog,airedSeriesEpisodes,multipartEpisodePart,seriesCompletion,seriesCompletedBadge,requestSeriesCompletion,comparisonChart,enabledMetrics,scoreName,periodRankings,popularTitles,
     dataUsage,highlights,reportSectionTitle,wrappedRequests,requestSortTime,episodeDetailTitle,episodeProgress,episodeStatus,openRequestEpisodes,openWatchedEpisodes,showEpisodeDialog,requestViewingRow,requestViewingTable,requestGB,requestStorageSummary,wrappedReport,rangedComparison,
@@ -3509,7 +3528,7 @@ ${formatPicker(snapshot.format)}
 <select id="viewer-year" aria-label="Calendar year">${yearChoices.map(y=>`<option value="${escape(y)}">${escape(y)}</option>`).join("")}</select></div>
 <div id="viewer-months" role="group" aria-label="Calendar period">${["Full year",...monthNames].map((name,i)=>`<button type="button" data-month="${i}" aria-pressed="false">${escape(name)}</button>`).join("")}</div>
 <output id="viewer-range-status" class="sr-only" aria-live="polite"></output>
-<div class="viewer-export-actions" role="group" aria-label="Export your recap"><button type="button" id="viewer-print">Save as PDF</button>
+<div class="viewer-export-actions" role="group" aria-label="Export your recap"><button type="button" id="viewer-pdf">Download PDF</button>
 <button type="button" id="viewer-download" aria-describedby="viewer-copy-info">Download offline copy</button>
 <small id="viewer-copy-info">The HTML copy includes all dates available in this recap.</small></div>
 <output id="viewer-export-status" role="status"></output>
@@ -3890,7 +3909,7 @@ function previewWrappedReport() {
   return wrappedReport(false,false,$("include-viewer-history")?.checked===true);
 }
 
-bindRecapEndActions($("preview-body"),()=>$("preview-actions").querySelector('[data-action="print"]')?.click(),
+bindRecapEndActions($("preview-body"),()=>$("preview-actions").querySelector('[data-action="pdf"]')?.click(),
   ()=>$("include-viewer-history")?.checked ? selectedViewerHistory() : undefined);
 
 function preview(type) {
@@ -3901,10 +3920,10 @@ function preview(type) {
   if (!$("preview").open) initPreviewViewer(type);
   $("preview-heading").textContent = type === "wrapped" ? branding.reportName+" preview" : "Storage checklist";
   $("preview-body").innerHTML = type === "wrapped" ? wrappedReport(false,false,false) : checklistReport();
-  $("preview-actions").innerHTML = '<button class="primary" data-action="print">Print / Save as PDF</button>';
+  $("preview-actions").innerHTML = '<button class="primary" data-action="pdf">Download PDF</button><small id="preview-pdf-status" role="status"></small>';
   $("preview-actions").querySelector("button").disabled = type === "wrapped" && !dataset.comparison;
   const actions=$("preview-actions");
-  actions.insertAdjacentHTML("beforeend",'<label>Paper size <select id="paper"><option value="letter">US Letter (8.5 × 11 in)</option><option value="auto">Printer default</option></select></label>');
+  actions.insertAdjacentHTML("beforeend",'<button class="ghost" data-action="print">Print</button><label>Print paper size <select id="paper"><option value="letter">US Letter (8.5 × 11 in)</option><option value="auto">Printer default</option></select></label>');
   if (type === "wrapped") {
     actions.insertAdjacentHTML("afterbegin",formatPicker(reportFormat));
     actions.insertAdjacentHTML("beforeend",'<button class="ghost" data-action="layout">Edit report sections</button>');
@@ -3930,7 +3949,7 @@ function preview(type) {
     actions.querySelector('[data-action="host-recap"]').disabled=!dataset.comparison;
     $("recap-folder-url").addEventListener("input",clearHostedRecapResult);
     actions.insertAdjacentHTML("beforeend",`<details class="story-share"><summary>Share highlights only</summary>
-      <p>This link carries the highlight slides for the selected period and a printable summary of those slides. Anyone with the link can open or forward it. Use Share full recap above for the complete report PDF.</p>
+      <p>This link carries the highlight slides for the selected period and a colorful PDF with one page per slide. Anyone with the link can open or forward it. Use Share full recap above for the complete report PDF.</p>
       <label>Hosted story viewer URL<input type="url" id="story-viewer-url" required placeholder="https://your-site.example/story.html" value="${escape(suggestedStoryViewerAddress())}"></label>
       <button type="button" class="secondary" data-action="story-link">${globalThis.crypto?.subtle ? "Create story link" : "Download local link maker"}</button>
       <div id="story-result" aria-live="polite"></div></details>`);
@@ -3944,6 +3963,29 @@ function preview(type) {
 
 function recapPaperRule(paper) {
   return "@page { size: "+(paper==="auto" ? "auto" : "letter portrait")+"; margin: 14mm; }";
+}
+
+async function downloadPreviewPdf(button) {
+  const article=$("preview-body").firstElementChild;
+  const report=dataset, isRecap=previewType==="wrapped";
+  if (!article || (isRecap && !previewViewerReady())) return;
+  const title=isRecap ? branding.reportName : "Storage checklist";
+  const dates=isRecap || periodOnly ? dataset.start+" to "+dataset.end : "All request dates";
+  const options={format:isRecap ? reportFormat : "replay",viewer:dataset.user,brand:title,
+    period:isRecap || periodOnly ? period() : "All request dates"};
+  const current=()=>dataset===report && $("preview").open && article===$("preview-body").firstElementChild &&
+    (!isRecap || previewViewerReady());
+  const status=$("preview-pdf-status");
+  status.textContent="Preparing your PDF…";
+  try {
+    const file=await downloadPlaybackPdf([report.user,title,dates].join(" - "),async addPage=>{
+      if (isRecap && report.mode==="live" && offline && globalThis.playbackArtwork.enabled) await pendingPreviewPosters;
+      if (!current()) return false;
+      await renderReportPdf(article,addPage,options);
+      return current();
+    },button);
+    if (current()) status.textContent=file ? "Your PDF is ready." : "";
+  } catch { if (current()) status.textContent="Could not create your PDF. Please try again."; }
 }
 
 function print() {
@@ -4100,6 +4142,7 @@ document.addEventListener("click", async event => {
   const action = button.dataset.action;
   if (button.id === "wrapped" || action === "wrapped") editLayout();
   if (action === "checklist") preview("checklist");
+  if (action === "pdf") await downloadPreviewPdf(button);
   if (action === "print") print();
   if (action === "viewer-html") downloadViewerPage(event.target.closest("button"));
   if (action === "share-full") {

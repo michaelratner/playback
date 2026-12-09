@@ -104,11 +104,11 @@ export function showReplayReel(trigger) {
   const pause=find(".reel-pause"), bar=find(".reel-bar");
   const actions = find(".reel-actions");
   let actionSelected = false;
-  for (const [attribute, label, action] of [["data-reel-pdf","Save recap as PDF","print"], ["data-reel-history","View my history","history"]]) {
+  for (const [attribute, label, action] of [["data-reel-pdf","Download recap PDF","pdf"], ["data-reel-history","View my history","history"]]) {
     if (!trigger.hasAttribute(attribute)) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = action === "print" && trigger.dataset.reelPdf === "highlights" ? "Save highlights as PDF" : label;
+    button.textContent = action === "pdf" && trigger.dataset.reelPdf === "highlights" ? "Download highlights PDF" : label;
     button.onclick = () => {
       actionSelected = true;
       dialog.close();
